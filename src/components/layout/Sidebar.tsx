@@ -1,8 +1,7 @@
-import { AudioLines, LayoutDashboard, UsersRound, BarChart3, LogOut, PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { ShieldCheck, LayoutDashboard, UsersRound, BarChart3, LogOut, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { useApp } from "../../context/AppContext";
 import { useAuth } from "../../context/AuthContext";
 import type { Page } from "../../types";
-import ThemeToggle from "../ThemeToggle";
 
 const links = [
   { page: "agent" as Page, label: "Agent console", icon: LayoutDashboard },
@@ -17,7 +16,7 @@ export default function Sidebar() {
   const name = agent?.name || agent?.email || "Agent";
   return <aside className={"workspace-sidebar" + (state.sidebarOpen ? "" : " collapsed")}>
     <div className="sidebar-brand">
-      <div className="brand"><span className="brand-mark"><AudioLines size={23}/></span><span className="sidebar-label">Cypher</span></div>
+      <div className="brand"><span className="brand-mark"><ShieldCheck size={23}/></span><span className="sidebar-label brand-copy"><strong>CYPHER</strong><small>Claims workspace</small></span></div>
       <button className="icon-button sidebar-collapse" aria-label={state.sidebarOpen ? "Collapse sidebar" : "Expand sidebar"}
         onClick={() => dispatch({type: "TOGGLE_SIDEBAR"})}>{state.sidebarOpen ? <PanelLeftClose size={17}/> : <PanelLeftOpen size={17}/>}</button>
     </div>
@@ -30,7 +29,6 @@ export default function Sidebar() {
         onClick={() => dispatch({type: "SET_PAGE", payload: page})}><Icon size={18}/><span className="sidebar-label">{label}</span></button>)}
     </nav>
     <div className="sidebar-account">
-      <ThemeToggle/>
       <div className="sidebar-person"><span className="avatar">{name.slice(0,1).toUpperCase()}</span>
         <div className="sidebar-label"><strong>{name}</strong><small>{agent?.role ?? "agent"}</small></div></div>
       <button className="icon-button" title="Sign out" aria-label="Sign out" disabled={state.isRecording}

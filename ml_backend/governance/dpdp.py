@@ -14,6 +14,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 # Indian & general insurance PII patterns for pre-storage / pre-log redaction.
 PII_PATTERNS: Tuple[Tuple[str, re.Pattern[str], str], ...] = (
+    ("POLICY_ID", re.compile(r"\bPOL-[A-Z0-9]+(?:-[A-Z0-9]+)*\b", re.IGNORECASE), "[REDACTED_POLICY_ID]"),
     ("AADHAAR", re.compile(r"\b\d{4}[\s-]?\d{4}[\s-]?\d{4}\b"), "[REDACTED_AADHAAR]"),
     ("PAN", re.compile(r"\b[A-Z]{5}\d{4}[A-Z]\b"), "[REDACTED_PAN]"),
     ("EMAIL", re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"), "[REDACTED_EMAIL]"),

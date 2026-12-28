@@ -39,6 +39,7 @@ export interface AgentClaimRecord {
   language: string;
   qa_notes: AgentClaimNote[];
   summary: string;
+  transcript_excerpt?: string[];
   updated_at: string;
 }
 
@@ -230,9 +231,14 @@ export interface ReviewQueueItem {
   claim_type: string;
   urgency_level: "critical" | "high" | "medium" | "low";
   priority_score: number;
+  stress?: number;
   updated_at: string;
 }
 
 export async function fetchReviewQueue() {
   return mlFetch<{ queue: ReviewQueueItem[] }>("/api/v1/triage/queue?limit=100");
+}
+
+export async function fetchReviewCallContext(callId: string) {
+  return mlFetch<{ claim: AgentClaimRecord }>(`/api/v1/triage/calls/${encodeURIComponent(callId)}`);
 }

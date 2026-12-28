@@ -177,6 +177,7 @@ class CypherPipeline:
                 self._call_transcripts.setdefault(call_id, []).append(f"{speaker}: {nlp.redacted_text}")
             prev_stress = self._last_stress.get(call_id)
             summary = " | ".join(self._call_transcripts.get(call_id, [])[-4:])
+            transcript_excerpt = list(self._call_transcripts.get(call_id, [])[-100:])
             caller_ref = self._caller_refs.get(call_id) or hash_identifier(caller_id)
 
         # 4. RoBERTa transcript emotion + multimodal fusion.
@@ -227,6 +228,7 @@ class CypherPipeline:
             language=nlp.detected_language,
             summary=summary,
             qa_notes=qa_notes,
+            transcript_excerpt=transcript_excerpt,
         ) if speaker == "caller" else None
         latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
         self.triage.record_latency(latency_ms)

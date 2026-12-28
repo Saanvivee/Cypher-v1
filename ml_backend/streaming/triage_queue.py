@@ -62,6 +62,7 @@ class AgentClaimRecord:
     language: str
     qa_notes: List[Dict[str, object]] = field(default_factory=list)
     summary: str = ""
+    transcript_excerpt: List[str] = field(default_factory=list)
     updated_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
 
     def to_dict(self) -> Dict[str, object]:
@@ -259,6 +260,7 @@ class TriageQueueService:
         language: str,
         summary: str,
         qa_notes: List[Dict[str, object]],
+        transcript_excerpt: Optional[List[str]] = None,
     ) -> AgentClaimRecord:
         status = "escalated" if decision.escalate else ("under_review" if decision.stress >= 65.0 else "open")
         with self._lock:
@@ -279,6 +281,7 @@ class TriageQueueService:
                 language=language,
                 qa_notes=qa_notes,
                 summary=summary[:400],
+                transcript_excerpt=[line[:1000] for line in (transcript_excerpt or [])[-100:]],
             )
             bucket[call_id] = rec
             return rec
@@ -288,6 +291,14 @@ class TriageQueueService:
             items = list(self._agent_claims.get(agent_id, {}).values())
         items.sort(key=lambda c: -c.priority_score)
         return [c.to_dict() for c in items]
+
+    def get_call_context(self, call_id: str) -> Optional[Dict[str, object]]:
+        """Return the recorded review context for a supervisor's selected call."""
+        with self._lock:
+            for bucket in self._agent_claims.values():
+                if call_id in bucket:
+                    return bucket[call_id].to_dict()
+        return None
 
     def record_latency(self, latency_ms: float) -> None:
         with self._lock:

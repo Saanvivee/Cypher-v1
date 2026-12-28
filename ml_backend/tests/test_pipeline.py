@@ -203,6 +203,11 @@ class TestEndToEndPipeline(unittest.TestCase):
             claims = pipe.triage.get_agent_claims("ag_1")
             self.assertEqual(len(claims), 1)
             self.assertTrue(any(q["answer_note"] == "Caller is safe at City Hospital ER." for q in claims[0]["qa_notes"]))
+            context = pipe.triage.get_call_context("call_99")
+            self.assertIsNotNone(context)
+            self.assertTrue(context["transcript_excerpt"])
+            self.assertNotIn("POL-AUTO-7712", " ".join(context["transcript_excerpt"]))
+            self.assertIsNone(pipe.triage.get_call_context("missing_call"))
 
             # Triage queue returns prioritized items.
             q = pipe.triage.get_queue()

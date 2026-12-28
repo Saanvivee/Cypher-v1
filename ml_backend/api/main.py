@@ -239,6 +239,14 @@ def get_triage_queue(limit: int = 50):
     return {"queue": pipeline.triage.get_queue(limit=limit), "metrics": pipeline.triage.get_metrics()}
 
 
+@app.get("/api/v1/triage/calls/{call_id}")
+def get_triage_call_context(call_id: str):
+    record = pipeline.triage.get_call_context(call_id)
+    if record is None:
+        raise HTTPException(404, "No recorded context is available for this call.")
+    return {"claim": record}
+
+
 @app.post("/api/v1/policy/search")
 def policy_search(req: PolicySearchRequest):
     results = pipeline.retriever.retrieve(req.query, claim_type=req.claim_type, top_k=req.top_k)

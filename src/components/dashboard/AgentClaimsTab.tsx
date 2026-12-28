@@ -3,6 +3,7 @@ import { History, ChevronDown, RefreshCw } from "lucide-react";
 import { useApp } from "../../context/AppContext";
 import { useAuth } from "../../context/AuthContext";
 import { fetchAgentClaims, isMLBackendConfigured, type AgentClaimRecord } from "../../lib/mlApi";
+import CallContext from "./CallContext";
 
 export default function AgentClaimsTab() {
   const { state } = useApp();
@@ -33,9 +34,7 @@ export default function AgentClaimsTab() {
       <div className="history-list">{records.map(c => <details key={c.call_id} className="history-row">
         <summary><span className="history-row-main"><strong>{c.claim_type.charAt(0).toUpperCase() + c.claim_type.slice(1)} session</strong>
           <small>{new Date(c.updated_at).toLocaleString()}</small></span><span className="status-pill">{c.urgency_level} priority</span><ChevronDown size={17}/></summary>
-        <div className="history-details"><p>{c.summary || "No summary recorded."}</p>
-          {c.qa_notes.filter(n => n.is_answered).map(n => <div key={n.id}><strong>{n.question}</strong>
-            {n.answer_note && <p>Caller · {n.answer_note}</p>}{n.agent_response && <p>Agent · {n.agent_response}</p>}</div>)}</div>
+        <CallContext call={c}/>
       </details>)}</div>}
   </div>;
 }

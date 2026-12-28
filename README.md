@@ -15,6 +15,8 @@ Cypher brings microphone capture, transcription, voice-signal estimates, policy-
 | Demo | Open an isolated agent or supervisor sample workspace without signing in. Switch roles, save sample notes and mark sample sessions reviewed. Demo changes are held in memory and never sent to the live services. |
 | Appearance | Switch between light and dark modes from the sign-in screen or workspace. The preference is saved in the browser. |
 
+The supervisor dashboard opens recorded call context from the review monitor. Session history also expands to show available summaries, follow-up answers and call metadata. New API records include up to 100 recent transcript turns after the configured redaction step. Older records may contain only a summary. The API currently holds this context in memory, so restarting it clears the records. Enable API authentication before exposing it publicly.
+
 Voice signals are heuristic estimates affected by recording conditions and language. They are for human review only. They do not establish fraud, emotion or claim eligibility. The included policy handbooks are examples and must be checked against the actual policy.
 
 ## Architecture
