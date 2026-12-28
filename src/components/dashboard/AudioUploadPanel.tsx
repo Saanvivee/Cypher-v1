@@ -154,7 +154,7 @@ export default function AudioUploadPanel() {
     } catch (err) { setError(err instanceof Error ? err.message : "Unable to read audio."); }
     finally { setBusy(false); }
   };
-  return <section className="panel capture-panel">
+  return <section className="panel capture-panel" id="audio-input" tabIndex={-1}>
     <div className="panel-heading"><span className="icon-tile"><AudioLines size={19}/></span><div><h2>Audio input</h2><p>Capture and transcribe speech</p></div></div>
     <div className="field-group"><span className="field-label">Current speaker</span>
       <div className="segmented" role="group" aria-label="Current speaker">

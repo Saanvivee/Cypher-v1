@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { AudioLines, LayoutDashboard, History, Radio, MessagesSquare, ListChecks, Cpu } from "lucide-react";
+import { AudioLines, LayoutDashboard, History, Radio, MessagesSquare, ListChecks, Cpu, ArrowDown } from "lucide-react";
 import { useApp } from "../context/AppContext";
 import AppLayout from "../components/layout/AppLayout";
 import CallControls from "../components/dashboard/CallControls";
@@ -21,7 +21,10 @@ export default function AgentDashboard() {
     <div className="page-heading">
       <div><p className="eyebrow">Claims workspace</p><h1>Live workspace</h1>
         <p className="page-description">Capture conversations and review the next questions.</p></div>
-      <CallControls/>
+      <div className="heading-actions"><CallControls/>
+        {tab === "live" && !state.isRecording && <a className="workspace-shortcut" href="#audio-input">
+          Audio setup <ArrowDown size={15}/></a>}
+      </div>
     </div>
     {requestedRole === "supervisor" && agent?.role === "agent" && <p className="role-notice" role="status">
       Supervisor access was requested. An administrator must approve it before the review queue is available.
@@ -34,9 +37,11 @@ export default function AgentDashboard() {
     ]}/>
     <div className="workspace-tabs" role="tablist" aria-label="Workspace views">
       <button role="tab" aria-selected={tab === "live"} className={tab === "live" ? "tab active" : "tab"} onClick={() => setTab("live")}><LayoutDashboard size={16}/> Live console</button>
-      <button role="tab" aria-selected={tab === "history"} className={tab === "history" ? "tab active" : "tab"} onClick={() => setTab("history")}><History size={16}/> Session history</button>
+      <button role="tab" aria-selected={tab === "history"} className={tab === "history" ? "tab active" : "tab"}
+        disabled={state.isRecording || state.activeCall.isProcessing}
+        title={state.isRecording ? "Stop recording before opening history" : "View session history"}
+        onClick={() => setTab("history")}><History size={16}/> Session history</button>
     </div>
-    {tab === "live" && <StressTrend metrics={state.activeCall.stressMetrics}/>}
     <div className="workspace-grid" style={{display: tab === "live" ? undefined : "none"}}>
       <div className="input-column">
         <AudioUploadPanel/>
@@ -54,6 +59,7 @@ export default function AgentDashboard() {
       <LiveTranscript/>
       <SuggestedQuestions key={call?.id ?? "idle"}/>
     </div>
+    {tab === "live" && <StressTrend metrics={state.activeCall.stressMetrics}/>}
     {tab === "history" && <section className="panel history-panel"><AgentClaimsTab/></section>}
   </div></AppLayout>;
 }
