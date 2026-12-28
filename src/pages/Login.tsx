@@ -1,9 +1,10 @@
 import { useState } from "react";
-import { AudioLines, ArrowRight, Eye, EyeOff, LockKeyhole, ExternalLink } from "lucide-react";
+import { AudioLines, ArrowRight, Eye, EyeOff, LockKeyhole, ExternalLink, Headphones, UsersRound } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
+import ThemeToggle from "../components/ThemeToggle";
 
 export default function Login({ setupRequired = false }: { setupRequired?: boolean }) {
-  const { signIn, signUp, resetPassword, updatePassword, recovering, authMode, authError } = useAuth();
+  const { signIn, signUp, resetPassword, updatePassword, recovering, authMode, authError, demoSignIn } = useAuth();
   const [mode, setMode] = useState<"signin"|"signup">("signin");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -37,6 +38,7 @@ export default function Login({ setupRequired = false }: { setupRequired?: boole
         <p>Transcribe calls, review voice signals and keep follow-up answers together.</p></div>
     </section>
     <section className="auth-form-area">
+      <div className="auth-theme"><ThemeToggle/></div>
       <div className="auth-card">
         {setupRequired ? <>
           <span className="icon-tile"><LockKeyhole size={20}/></span>
@@ -62,6 +64,13 @@ export default function Login({ setupRequired = false }: { setupRequired?: boole
           {!recovering && mode === "signin" && authMode === "supabase" && <button className="text-action" disabled={!email || busy} onClick={() => void reset()}>Send password reset link</button>}
           {authMode === "local" && <p className="field-help">Local preview. Accounts are stored in this browser.</p>}
         </>}
+        {!recovering && <section className="demo-access" aria-label="Demo access">
+          <h3>Explore the demo</h3><p>Try a sample workspace without an account. No live records are used.</p>
+          <div className="demo-buttons">
+            <button type="button" className="secondary-action" onClick={() => void demoSignIn("agent")}><Headphones size={17}/> Agent demo</button>
+            <button type="button" className="secondary-action" onClick={() => void demoSignIn("supervisor")}><UsersRound size={17}/> Supervisor demo</button>
+          </div>
+        </section>}
       </div>
     </section>
   </main>;

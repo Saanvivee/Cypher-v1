@@ -206,3 +206,69 @@ h1,h2,h3,p { margin: 0; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; scroll-behavior: auto !important; transition-duration: .01ms !important; }
 }
+
+:root { color-scheme: light; }
+.theme-toggle {
+  display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+  padding: 8px 11px; border: 1px solid var(--line); border-radius: 10px;
+  background: var(--surface); color: var(--ink); font-size: 13px; font-weight: 650;
+  transition: background .18s, color .18s, border-color .18s;
+}
+.theme-toggle:hover { background: var(--soft); color: var(--teal-dark); }
+.auth-form-area { position: relative; padding-top: 72px; padding-bottom: 32px; }
+.auth-theme { position: absolute; top: 20px; right: 22px; }
+.demo-access { border-top: 1px solid var(--line); padding-top: 18px; margin-top: 8px; }
+.demo-access h3 { font-size: 16px; font-weight: 700; color: var(--ink); }
+.demo-access p { color: var(--muted); font-size: 13px; line-height: 1.5; margin-top: 4px; }
+.demo-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; margin-top: 12px; }
+.demo-buttons .secondary-action { padding: 10px 8px; }
+.demo-grid { display: grid; grid-template-columns: minmax(230px, 1fr) minmax(0, 2fr); gap: 18px; align-items: start; }
+.demo-session { display: flex; justify-content: space-between; align-items: center; gap: 8px; text-align: left;
+  padding: 12px; border: 1px solid var(--line); border-radius: 12px; color: var(--ink); }
+.demo-session > span:first-child { display: grid; gap: 3px; }
+.demo-session small { color: var(--muted); }
+.demo-session.selected, .demo-session:hover { background: var(--soft); border-color: var(--teal); }
+.demo-detail { display: grid; gap: 18px; padding-top: 18px; }
+
+:root[data-theme="dark"] {
+  color-scheme: dark; color: #e1ece8; background: #101a1a;
+  --ink: #e1ece8; --muted: #a1b6b1; --line: #344644; --surface: #1a2928;
+  --teal: #66cbbb; --teal-dark: #a1e2d5; --soft: #253f3a; --accent: #cce99b;
+  --shadow: 0 3px 8px #0002, 0 12px 28px #0002;
+}
+[data-theme="dark"] .app-shell { background: radial-gradient(ellipse at 12% 0%, #203630 0, transparent 42%), #101a1a; }
+[data-theme="dark"] .app-topbar { background: #172423f2; }
+[data-theme="dark"] .auth-layout { background: #101a1a; }
+[data-theme="dark"] .panel-heading { border-color: var(--line); }
+[data-theme="dark"] .field-label, [data-theme="dark"] .composer-head,
+[data-theme="dark"] .auth-form label, [data-theme="dark"] .answer-form label,
+[data-theme="dark"] .consent-check { color: var(--ink); }
+[data-theme="dark"] .control, [data-theme="dark"] .compose-input textarea,
+[data-theme="dark"] .auth-form input, [data-theme="dark"] .answer-form textarea,
+[data-theme="dark"] .secondary-action, [data-theme="dark"] .toast {
+  background: #20312f; border-color: var(--line); color: var(--ink);
+}
+[data-theme="dark"] .segmented, [data-theme="dark"] .record-meter,
+[data-theme="dark"] .signal-track { background: #223330; border-color: var(--line); }
+[data-theme="dark"] .segmented button.selected { background: #345048; color: var(--ink); }
+[data-theme="dark"] .icon-tile, [data-theme="dark"] .status-pill {
+  background: var(--soft); border-color: var(--line); color: var(--teal-dark);
+}
+[data-theme="dark"] .composer, [data-theme="dark"] .question-card,
+[data-theme="dark"] .utterance-body p, [data-theme="dark"] .interim {
+  background: #20312f; border-color: var(--line); color: var(--ink);
+}
+[data-theme="dark"] .utterance.agent .utterance-body p, [data-theme="dark"] .question-card.answered {
+  background: var(--soft); border-color: var(--line);
+}
+[data-theme="dark"] .primary-action, [data-theme="dark"] .send-button { color: #102822; }
+[data-theme="dark"] .primary-action:hover:not(:disabled) { background: #91ded0; }
+[data-theme="dark"] .primary-action.stop-action { color: white; }
+[data-theme="dark"] .inline-error { background: #492a25; color: #ffb7a8; }
+[data-theme="dark"] .wave-illustration { background: radial-gradient(ellipse, #335448, #20312f 70%); }
+@media (max-width: 720px) {
+  .auth-form-area { padding: 64px 18px 24px; }
+  .auth-theme { top: 12px; right: 16px; }
+  .demo-grid { grid-template-columns: 1fr; }
+  .topbar-inner .account-area { gap: 6px; }
+}

@@ -7,10 +7,12 @@ import { CallProvider } from "./context/CallContext";
 import AgentDashboard from "./pages/AgentDashboard";
 import SupervisorDashboard from "./pages/SupervisorDashboard";
 import AnalyticsDashboard from "./pages/AnalyticsDashboard";
+import DemoWorkspace from "./pages/DemoWorkspace";
+import { ThemeProvider } from "./context/ThemeContext";
 
 function Router() {
   const { state, dispatch } = useApp();
-  const { agent, loading, recovering } = useAuth();
+  const { agent, loading, recovering, demoRole } = useAuth();
 
   useEffect(() => {
     if (!loading && !agent && state.page !== "login") {
@@ -24,6 +26,7 @@ function Router() {
     }
   }, [agent, loading, state.page, dispatch]);
 
+  if (demoRole) return <DemoWorkspace />;
   if (import.meta.env.PROD && !isSupabaseConfigured && import.meta.env.VITE_ENABLE_LOCAL_PREVIEW !== "true") {
     return <Login setupRequired />;
   }
@@ -45,19 +48,19 @@ function Router() {
   }
 
   if (state.page === "login" || !agent) return <Login />;
-  if (state.page === "agent") return <AgentDashboard />;
+  if (state.page === "agent") return <CallProvider><AgentDashboard /></CallProvider>;
   if (state.page === "supervisor" && agent.role !== "agent") return <SupervisorDashboard />;
   if (state.page === "analytics" && agent.role !== "agent") return <AnalyticsDashboard />;
 
-  return <AgentDashboard />;
+  return <CallProvider><AgentDashboard /></CallProvider>;
 }
 
 export default function App() {
   return (
-    <AuthProvider>
+    <ThemeProvider><AuthProvider>
       <AppProvider>
-        <CallProvider><Router /></CallProvider>
+        <Router />
       </AppProvider>
-    </AuthProvider>
+    </AuthProvider></ThemeProvider>
   );
 }

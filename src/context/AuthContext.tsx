@@ -19,6 +19,7 @@ interface AuthContextValue {
   loading: boolean;
   authError: string;
   recovering: boolean;
+  demoRole: "agent" | "supervisor" | null;
   updatePassword: (password: string) => Promise<{ error: string | null }>;
   authMode: "supabase" | "local";
   signIn: (email: string, password: string) => Promise<{ error: string | null }>;
@@ -38,36 +39,6 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 
 const LOCAL_ACCOUNTS_KEY = "cypher_local_accounts_v1";
 const SESSION_KEY = "cypher_active_session_v1";
-
-const DEMO_AGENT: Agent = {
-  id: "demo-agent-001",
-  user_id: "demo-user-001",
-  name: "Alex Rivera",
-  email: "agent@cypher.ai",
-  role: "agent",
-  status: "available",
-  avatar_url: "",
-  department: "Auto & Health Claims",
-  calls_handled: 18,
-  avg_stress_score: 42,
-  created_at: new Date().toISOString(),
-  updated_at: new Date().toISOString(),
-};
-
-const DEMO_SUPERVISOR: Agent = {
-  id: "demo-supervisor-001",
-  user_id: "demo-user-002",
-  name: "Jordan Blake",
-  email: "supervisor@cypher.ai",
-  role: "supervisor",
-  status: "available",
-  avatar_url: "",
-  department: "Claims Operations",
-  calls_handled: 142,
-  avg_stress_score: 38,
-  created_at: new Date().toISOString(),
-  updated_at: new Date().toISOString(),
-};
 
 async function sha256Hex(input: string): Promise<string> {
   const bytes = new TextEncoder().encode(input);
@@ -121,6 +92,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true);
   const [authError, setAuthError] = useState("");
   const [recovering, setRecovering] = useState(false);
+  const [demoRole, setDemoRole] = useState<"agent" | "supervisor" | null>(null);
 
   const authMode: "supabase" | "local" = isSupabaseConfigured ? "supabase" : "local";
 
@@ -226,6 +198,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [fetchOrCreateSupabaseAgent]);
 
   const signIn = async (email: string, password: string) => {
+    setDemoRole(null);
     const cleanEmail = email.trim().toLowerCase();
     if (!cleanEmail || !cleanEmail.includes("@")) {
       return { error: "Please enter a valid email address." };
@@ -288,6 +261,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     role: "agent" | "supervisor";
     department?: string;
   }) => {
+    setDemoRole(null);
     const cleanEmail = params.email.trim().toLowerCase();
     const cleanName = params.name.trim();
     if (!cleanName) return { error: "Please enter your full name." };
@@ -376,6 +350,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const signOut = async () => {
+    if (demoRole) {
+      setDemoRole(null);
+      return;
+    }
     if (supabase) {
       try {
         await supabase.auth.signOut();
@@ -387,10 +365,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const demoSignIn = async (role: "agent" | "supervisor") => {
-    if (supabase) throw new Error("Demo access is disabled with cloud authentication.");
-    const demoAgent = role === "supervisor" ? DEMO_SUPERVISOR : DEMO_AGENT;
-    const demoUser = { id: demoAgent.user_id, email: demoAgent.email };
-    persistSession(demoUser, demoAgent);
+    setDemoRole(role);
   };
 
   const updatePassword = async (password: string) => {
@@ -403,7 +378,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   return (
     <AuthContext.Provider
-      value={{ user, agent, loading, authError, recovering, updatePassword, authMode, signIn, signUp, resetPassword, signOut, demoSignIn }}
+      value={{ user, agent, loading, authError, recovering, demoRole, updatePassword, authMode, signIn, signUp, resetPassword, signOut, demoSignIn }}
     >
       {children}
     </AuthContext.Provider>

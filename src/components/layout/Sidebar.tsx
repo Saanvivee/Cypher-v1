@@ -2,6 +2,7 @@ import { AudioLines, LayoutDashboard, UsersRound, BarChart3, LogOut } from "luci
 import { useApp } from "../../context/AppContext";
 import { useAuth } from "../../context/AuthContext";
 import type { Page } from "../../types";
+import ThemeToggle from "../ThemeToggle";
 
 const links = [
   { page: "agent" as Page, label: "Workspace", icon: LayoutDashboard },
@@ -22,7 +23,7 @@ export default function Sidebar() {
           disabled={state.isRecording && state.page !== page} className={state.page === page ? "nav-item active" : "nav-item"}
           onClick={() => dispatch({type: "SET_PAGE", payload: page})}><Icon size={17}/><span>{label}</span></button>)}
       </nav>
-      <div className="account-area"><span className="avatar">{name.slice(0, 1).toUpperCase()}</span>
+      <div className="account-area"><ThemeToggle/><span className="avatar">{name.slice(0, 1).toUpperCase()}</span>
         <span className="account-name">{name}</span>
         <button className="icon-button" title="Sign out" aria-label="Sign out" disabled={state.isRecording} onClick={() => void signOut()}><LogOut size={18}/></button>
       </div>
