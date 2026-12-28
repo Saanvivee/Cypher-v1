@@ -147,14 +147,9 @@ VITE_ML_API_URL=http://localhost:8000
 
 Restart Vite after changing variables. Never put a service-role key in a `VITE_` variable. Vite exposes these values to the browser.
 
-Signup lets users request agent or supervisor access. New accounts receive the agent role regardless of the request. Supervisor requests are stored in the user's `requested_role` metadata and are shown in the agent workspace. This metadata is user-controlled and must never authorize access. After verifying the person's identity, a trusted administrator can assign the supervisor role in the Supabase SQL Editor once the user's agent record exists.
+Signup lets authenticated users choose agent or supervisor access. Existing agents can enable supervisor access from the agent workspace. Apply `20261228000003_self_service_supervisor.sql` before using this feature on Supabase. The database guard permits self-service supervisor access and prevents users from assigning themselves admin access or changing profile ownership.
 
-~~~sql
-UPDATE public.agents SET role = 'supervisor'
-WHERE user_id = 'VERIFIED_AUTH_USER_UUID'::uuid;
-~~~
-
-Replace the placeholder with the verified Auth user ID. The database guard prevents users from promoting themselves. Claims must be assigned to an agent before that agent can access them.
+**Temporary access policy:** Any authenticated user can become a supervisor and access shared claims and call records. Use only with test data. Before handling real customer information, replace this policy with verified, administrator-controlled access and review the API authorization settings.
 
 The live workspace charts caller voice estimates from captured segments. The supervisor and analytics views show priority counts from the loaded review queue. Demo charts use clearly labeled fictional sessions and remain isolated from live data. Motion respects the device's reduced-motion preference.
 

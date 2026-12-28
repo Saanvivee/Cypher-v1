@@ -13,8 +13,9 @@ import { StressTrend } from "../components/dashboard/WorkspaceCharts";
 import { useAuth } from "../context/AuthContext";
 
 export default function AgentDashboard() {
-  const { state } = useApp();
-  const { requestedRole, agent } = useAuth();
+  const { state, dispatch, notify } = useApp();
+  const { agent, enableSupervisor } = useAuth();
+  const [enabling, setEnabling] = useState(false);
   const [tab, setTab] = useState<"live" | "history">("live");
   const { call, stressResult, transcripts, questions, analysisEngine } = state.activeCall;
   return <AppLayout><div className="workspace page-width">
@@ -26,9 +27,16 @@ export default function AgentDashboard() {
           Audio setup <ArrowDown size={15}/></a>}
       </div>
     </div>
-    {requestedRole === "supervisor" && agent?.role === "agent" && <p className="role-notice" role="status">
-      Supervisor access was requested. An administrator must approve it before the review queue is available.
-    </p>}
+    {agent?.role === "agent" && <div className="role-notice"><span>Supervisor access includes shared claim records.</span>
+      <button className="secondary-action compact" disabled={enabling || state.isRecording || state.activeCall.isProcessing} onClick={async () => {
+        setEnabling(true);
+        try {
+          const result = await enableSupervisor();
+          if (result.error) notify(result.error, "error");
+          else dispatch({ type: "SET_PAGE", payload: "supervisor" });
+        } catch { notify("Could not enable supervisor access.", "error"); }
+        finally { setEnabling(false); }
+      }}>Enable supervisor view</button></div>}
     <MetricCards metrics={[
       {label: "Session", value: call ? "Active" : "Ready", detail: "Current workspace", icon: Radio},
       {label: "Transcript turns", value: transcripts.length, detail: "Current session", icon: MessagesSquare},
@@ -45,6 +53,9 @@ export default function AgentDashboard() {
     <div className="workspace-grid" style={{display: tab === "live" ? undefined : "none"}}>
       <div className="input-column">
         <AudioUploadPanel/>
+      </div>
+      <LiveTranscript/>
+      <div className="insights-column">
         <section className="panel signal-panel">
           <div className="panel-heading"><span className="icon-tile"><AudioLines size={19}/></span><div><h2>Voice signals</h2><p>Caller audio estimates</p></div></div>
           {stressResult ? <><div className="signal-score"><strong>{Math.round(stressResult.score)}</strong><span>/ 100 stress estimate</span></div>
@@ -55,9 +66,8 @@ export default function AgentDashboard() {
           <p className="field-help">Estimates can be affected by noise. Review them alongside the conversation.</p>
         </section>
         <ModelStatusPanel/>
+        <SuggestedQuestions key={call?.id ?? "idle"}/>
       </div>
-      <LiveTranscript/>
-      <SuggestedQuestions key={call?.id ?? "idle"}/>
     </div>
     {tab === "live" && <StressTrend metrics={state.activeCall.stressMetrics}/>}
     {tab === "history" && <section className="panel history-panel"><AgentClaimsTab/></section>}

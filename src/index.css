@@ -559,3 +559,33 @@ h1,h2,h3,p { margin: 0; }
 @media (max-width: 1050px) {
   .analytics-charts, .analytics-breakdowns { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* Keep capture, conversation and insights within the available width. */
+.workspace .workspace-grid { display: grid; grid-template-columns: minmax(0, .85fr) minmax(0, 1.55fr) minmax(0, .95fr); gap: 14px; }
+.workspace .workspace-grid > .input-column, .workspace .insights-column { display: grid; grid-row: auto; gap: 14px; min-width: 0; align-content: start; }
+.workspace .workspace-grid > * { order: 0; }
+.workspace .workspace-grid > .transcript-panel { order: 0; }
+.workspace .insights-column { grid-column: auto; }
+.workspace .transcript-panel { height: auto; min-height: 430px; }
+.workspace .transcript-scroll { min-height: 180px; overflow: visible; }
+.workspace .questions-panel { min-height: 0; max-height: none; grid-column: auto; }
+.workspace .questions-list { overflow: visible; }
+.workspace .panel, .workspace .field-group, .workspace .composer, .workspace .panel-heading { min-width: 0; }
+.workspace .panel-heading > div, .workspace .metric-content { min-width: 0; overflow-wrap: anywhere; }
+.workspace .composer-head, .workspace .session-controls { flex-wrap: wrap; gap: 8px; }
+.workspace .compose-input textarea { max-width: 100%; }
+.workspace .role-notice { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+@container (max-width: 820px) {
+  .workspace .workspace-grid { grid-template-columns: minmax(0, .8fr) minmax(0, 1.3fr); }
+  .workspace .insights-column { grid-column: 1 / -1; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: start; }
+}
+@container (max-width: 620px) {
+  .workspace .workspace-grid { grid-template-columns: minmax(0, 1fr); }
+  .workspace .workspace-grid > .input-column { display: grid; }
+  .workspace .insights-column { grid-column: auto; grid-template-columns: minmax(0, 1fr); }
+  .workspace .transcript-panel { min-height: 360px; }
+}
+@media (max-width: 900px) {
+  .workspace-sidebar .sidebar-nav { flex-wrap: wrap; overflow: visible; }
+  .workspace-sidebar .sidebar-nav .nav-item { width: auto; }
+}

@@ -1,6 +1,6 @@
 /**
  * Deterministic in-browser fallback engine mirroring ml_backend/pipeline.py.
- * Runs when VITE_ML_API_URL is not configured or unreachable (e.g. Bolt preview),
+ * Runs when VITE_ML_API_URL is not configured or reachable,
  * ensuring real acoustic DSP stress scoring, DPDP PII redaction, multilingual NLP,
  * policy-grounded questions, and human-review-only guardrails with ZERO Math.random().
  */

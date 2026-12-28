@@ -21,8 +21,7 @@ export default function Login({ setupRequired = false }: { setupRequired?: boole
         await signUp({email,password,name,role});
       if (result.error) setError(result.error);
       else if ("needsEmailConfirmation" in result && result.needsEmailConfirmation) {
-        setMessage("Check your email to confirm your account, then sign in." +
-          (role === "supervisor" ? " Your supervisor request needs administrator approval." : "")); setMode("signin"); setPassword("");
+          setMessage("Check your email to confirm your account, then sign in."); setMode("signin"); setPassword("");
       }
     } catch (e) { setError(e instanceof Error ? e.message : "Could not sign in. Try again."); }
     finally { setBusy(false); }
@@ -57,13 +56,13 @@ export default function Login({ setupRequired = false }: { setupRequired?: boole
           <form className="auth-form" onSubmit={submit}>
             {!recovering && mode === "signup" && <label>Full name<input className="control" required autoComplete="name" value={name} onChange={e => setName(e.target.value)} placeholder="Your full name"/></label>}
             {!recovering && mode === "signup" && <fieldset className="role-picker">
-              <legend>Requested role</legend>
+              <legend>Workspace role</legend>
               {(["agent", "supervisor"] as const).map(r => <label key={r} className={"role-option" + (role === r ? " selected" : "")}>
                 <input type="radio" name="role" value={r} checked={role === r} onChange={() => setRole(r)}/>
                 <span><strong>{r === "agent" ? "Agent" : "Supervisor"}</strong>
-                  <small>{r === "agent" ? "Capture and review claim conversations" : "Review the queue · approval required"}</small></span>
+                  <small>{r === "agent" ? "Capture and review claim conversations" : "Access the shared review queue"}</small></span>
               </label>)}
-              {role === "supervisor" && <p className="field-help">Your account starts with agent access. An administrator must approve supervisor access.</p>}
+              {role === "supervisor" && <p className="field-help">Supervisor access includes shared claim records and call context.</p>}
             </fieldset>}
             {!recovering && <label>Email address<input className="control" type="email" required autoComplete="email" value={email} onChange={e => setEmail(e.target.value)} placeholder="you@company.com"/></label>}
             <label>Password<div className="password-field"><input className="control" type={visible ? "text" : "password"} required minLength={mode === "signup" && !recovering ? 8 : 6}
