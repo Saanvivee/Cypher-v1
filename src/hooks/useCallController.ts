@@ -166,6 +166,7 @@ export function useCallController() {
     }
     if (res.acoustic) lastStressRef.current = stressRes.score;
     dispatch({ type: "SET_ANALYSIS_ENGINE", payload: engine });
+    dispatch({ type: "SET_MODEL_BACKENDS", payload: res.stress.model_backends ?? null });
     dispatch({ type: "SET_NLP_RESULT", payload: nlp });
     if (res.acoustic) dispatch({ type: "SET_STRESS_RESULT", payload: stressRes });
     dispatch({ type: "SET_SCORING_RESULT", payload: scoring });

@@ -97,7 +97,8 @@ def train_roberta(
         print(f"Epoch {epoch}/{epochs} | loss={running_loss / max(len(train_loader), 1):.4f} | val_macro_f1={val_m['macro_f1']}")
         if float(val_m["macro_f1"]) > best_f1:
             best_f1 = float(val_m["macro_f1"])
-            torch.save({"model_state_dict": model.state_dict(), "model_name": model_name, "val_macro_f1": best_f1}, output_ckpt)
+            torch.save({"model_state_dict": model.state_dict(), "model_name": model_name,
+                        "labels": list(EMOTION_TO_ID), "val_macro_f1": best_f1}, output_ckpt)
 
     ckpt = torch.load(output_ckpt, map_location=device)
     model.load_state_dict(ckpt["model_state_dict"])

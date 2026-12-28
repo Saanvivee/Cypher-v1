@@ -18,6 +18,7 @@ interface ActiveCallState {
   agentGuidance: string[];
   interimTranscript: string;
   analysisEngine: "ml_api" | "supabase_edge" | "browser_dsp" | null;
+  modelBackends: { speech: string; text: string; fusion: string } | null;
   isProcessing: boolean;
 }
 
@@ -51,6 +52,7 @@ type AppAction =
   | { type: "SET_AGENT_GUIDANCE"; payload: string[] }
   | { type: "SET_INTERIM_TRANSCRIPT"; payload: string }
   | { type: "SET_ANALYSIS_ENGINE"; payload: ActiveCallState["analysisEngine"] }
+  | { type: "SET_MODEL_BACKENDS"; payload: ActiveCallState["modelBackends"] }
   | { type: "SET_PROCESSING"; payload: boolean }
   | { type: "UPDATE_CALL_METRICS"; payload: Partial<Call> }
   | { type: "SET_ALL_CALLS"; payload: Call[] }
@@ -72,6 +74,7 @@ const initialActiveCall: ActiveCallState = {
   agentGuidance: [],
   interimTranscript: "",
   analysisEngine: null,
+  modelBackends: null,
   isProcessing: false,
 };
 
@@ -218,6 +221,9 @@ function appReducer(state: AppState, action: AppAction): AppState {
         ...state,
         activeCall: { ...state.activeCall, analysisEngine: action.payload },
       };
+
+    case "SET_MODEL_BACKENDS":
+      return { ...state, activeCall: { ...state.activeCall, modelBackends: action.payload } };
 
     case "SET_PROCESSING":
       return {

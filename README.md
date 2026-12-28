@@ -42,10 +42,11 @@ The API pipeline has optional model and infrastructure integrations. The lightwe
 ~~~mermaid
 flowchart LR
     A[Consented audio or text] --> B[STT and acoustic features]
-    B --> C[Language and text analysis]
-    B --> D[Voice signal estimation]
+    B --> C[Language and XLM-RoBERTa text analysis]
+    B --> D[HuBERT speech and acoustic features]
+    C --> F
     C --> E[Policy retrieval]
-    D --> F[Priority scoring]
+    D --> F[Multimodal fusion and priority scoring]
     E --> G[Follow-up questions]
     F --> H[Human review queue]
     G --> H
@@ -67,6 +68,48 @@ flowchart LR
 | Verification | TypeScript compiler, ESLint, pytest | Type, style and backend checks |
 
 Frontend packages are pinned in `package-lock.json`. Python requirements are split into lightweight, STT and full ML installations.
+
+## HuBERT and XLM-RoBERTa
+
+The FastAPI pipeline runs HuBERT on caller audio and XLM-RoBERTa on the transcript. HuBERT combines its speech representation with 12 acoustic features. XLM-RoBERTa classifies text after the multilingual preprocessing step. A reliability-weighted fusion combines available signals and reduces the speech weight in noisy recordings. These outputs are experimental estimates for human review and must never determine claim eligibility or fraud.
+
+The pretrained encoders do not include Cypher's trained emotion heads. The service activates each classifier only when its matching checkpoint is present and loads successfully. Without one, it uses the deterministic prosodic or lexicon fallback. The dashboard shows service availability, checkpoint status and the backend used for the latest caller segment. HuBERT requires audio, so text-only segments do not run it.
+
+### Train and enable the models
+
+Install the full ML dependencies in a Python environment
+
+~~~bash
+python -m pip install -r ml_backend/requirements-ml.txt
+~~~
+
+Provide an authorized, annotated manifest in JSONL, JSON or CSV format. Each segment needs a call ID, transcript, language and one of `calm`, `neutral`, `anxious`, `frustrated` or `distressed`. HuBERT also needs a readable WAV path. See `ml_backend/training/unitlab_loader.py` for the complete schema. Split by call ID to avoid leakage between training and evaluation.
+
+~~~bash
+python -m ml_backend.training.train_hubert --manifest path/to/annotated.jsonl
+python -m ml_backend.training.train_roberta --manifest path/to/annotated.jsonl
+~~~
+
+The scripts save `ml_backend/artifacts/hubert_emotion.pt` and `ml_backend/artifacts/roberta_emotion.pt` by default, alongside evaluation reports. Encoder weights and tokenizers may download on first use. Training can require substantial memory and compute. The service checks the checkpoint's encoder name and, for new checkpoints, label order. Older checkpoints from these training scripts use the same fixed label order.
+
+Set these variables on the **API server** before starting it
+
+~~~dotenv
+CYPHER_HUBERT_CKPT=ml_backend/artifacts/hubert_emotion.pt
+CYPHER_ROBERTA_CKPT=ml_backend/artifacts/roberta_emotion.pt
+CYPHER_HUBERT_MODEL=facebook/hubert-base-ls960
+CYPHER_ROBERTA_MODEL=xlm-roberta-base
+CYPHER_MODEL_DEVICE=cpu
+~~~
+
+Use `cuda` with a compatible GPU installation or `auto` to select CUDA when available. Encoder names must match training. Restart the API after changing checkpoints and check `/health` for `model_status` and `backends`. For Docker, build with ML dependencies and mount the artifacts directory as provided in Compose
+
+~~~bash
+docker compose build --build-arg CYPHER_INSTALL_ML=true cypher-ml-api
+docker compose up -d
+~~~
+
+The default Docker build installs lightweight dependencies. Keep checkpoints and datasets out of Git and restrict access to them. The hosted frontend also needs `VITE_ML_API_URL` pointing to the HTTPS API, followed by a rebuild. No trained checkpoints or hosted ML service are included in this repository.
 
 ## Run the frontend
 
@@ -102,7 +145,16 @@ VITE_ML_API_URL=http://localhost:8000
 
 Restart Vite after changing variables. Never put a service-role key in a `VITE_` variable. Vite exposes these values to the browser.
 
-New accounts receive the agent role. A trusted administrator must assign supervisor or admin roles through a privileged database workflow. The database guard prevents users from promoting themselves. Claims must be assigned to an agent before that agent can access them.
+Signup lets users request agent or supervisor access. New accounts receive the agent role regardless of the request. Supervisor requests are stored in the user's `requested_role` metadata and are shown in the agent workspace. This metadata is user-controlled and must never authorize access. After verifying the person's identity, a trusted administrator can assign the supervisor role in the Supabase SQL Editor once the user's agent record exists.
+
+~~~sql
+UPDATE public.agents SET role = 'supervisor'
+WHERE user_id = 'VERIFIED_AUTH_USER_UUID'::uuid;
+~~~
+
+Replace the placeholder with the verified Auth user ID. The database guard prevents users from promoting themselves. Claims must be assigned to an agent before that agent can access them.
+
+The live workspace charts caller voice estimates from captured segments. The supervisor and analytics views show priority counts from the loaded review queue. Demo charts use clearly labeled fictional sessions and remain isolated from live data. Motion respects the device's reduced-motion preference.
 
 For Vercel, add the frontend variables under Project Settings → Environment Variables, set the build command to `npm run build` and output directory to `dist`, then redeploy. Set `VITE_ML_API_URL` to a reachable HTTPS API if using the hosted analysis service.
 

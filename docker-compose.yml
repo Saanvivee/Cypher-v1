@@ -36,7 +36,15 @@ services:
       - CYPHER_REDIS_URL=redis://redis:6379/0
       - CYPHER_REQUIRE_CONSENT=true
       - CYPHER_REDACT_PII=true
-      - CYPHER_CORS_ORIGINS=http://localhost:5173,http://127.0.0.1:5173
+      - CYPHER_CORS_ORIGINS=${CYPHER_CORS_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
+      - CYPHER_HUBERT_CKPT=${CYPHER_HUBERT_CKPT:-/app/ml_backend/artifacts/hubert_emotion.pt}
+      - CYPHER_ROBERTA_CKPT=${CYPHER_ROBERTA_CKPT:-/app/ml_backend/artifacts/roberta_emotion.pt}
+      - CYPHER_HUBERT_MODEL=${CYPHER_HUBERT_MODEL:-facebook/hubert-base-ls960}
+      - CYPHER_ROBERTA_MODEL=${CYPHER_ROBERTA_MODEL:-xlm-roberta-base}
+      - CYPHER_MODEL_DEVICE=${CYPHER_MODEL_DEVICE:-cpu}
+      - CYPHER_REQUIRE_AUTH=${CYPHER_REQUIRE_AUTH:-false}
+      - CYPHER_SUPABASE_URL=${CYPHER_SUPABASE_URL:-}
+      - CYPHER_SUPABASE_ANON_KEY=${CYPHER_SUPABASE_ANON_KEY:-}
     volumes:
       - ./ml_backend/artifacts:/app/ml_backend/artifacts
       - ./ml_backend/logs:/app/ml_backend/logs

@@ -1,0 +1,14 @@
+.git
+node_modules
+dist
+.venv
+.env
+.env.*
+!.env.example
+**/__pycache__
+**/*.pyc
+ml_backend/logs
+ml_backend/artifacts
+**/*.pt
+**/*.wav
+**/*.jsonl

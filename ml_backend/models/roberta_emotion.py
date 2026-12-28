@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Dict, List, Optional, Sequence
+from ml_backend.models.checkpoints import checkpoint_available, load_checkpoint, model_device, report_load_failure, report_inference_failure
 
 
 @dataclass
@@ -86,36 +86,43 @@ class RoBERTaEmotionService:
         self.labels = tuple(labels)
         self._model = None
         self._tokenizer = None
+        self._device = None
         self.backend = "lexicon_fallback"
-        if enable_hf_load or (checkpoint_path and Path(checkpoint_path).exists()):
+        self.load_status = "checkpoint_missing"
+        if checkpoint_available(checkpoint_path):
             self._try_load()
 
     def _try_load(self) -> None:
         try:
-            import torch
             from transformers import AutoTokenizer
 
+            weights = load_checkpoint(self.checkpoint_path, self.model_name, self.labels)
+            device = model_device()
             self._tokenizer = AutoTokenizer.from_pretrained(self.model_name)
             model = build_roberta_classifier(self.model_name, num_classes=len(self.labels))
-            if self.checkpoint_path and Path(self.checkpoint_path).exists():
-                state = torch.load(self.checkpoint_path, map_location="cpu")
-                model.load_state_dict(state["model_state_dict"] if "model_state_dict" in state else state)
-            model.eval()
+            model.load_state_dict(weights, strict=True)
+            model.to(device).eval()
+            self._device = device
             self._model = model
             self.backend = "roberta_torch"
-        except Exception:
+            self.load_status = "loaded"
+        except Exception as exc:
             self._model = None
             self.backend = "lexicon_fallback"
+            self.load_status = report_load_failure("RoBERTa", exc)
 
     def predict(self, text: str) -> TextEmotionPrediction:
         if self._model is not None and self._tokenizer is not None and text.strip():
-            import torch
-
-            enc = self._tokenizer(text, return_tensors="pt", truncation=True, max_length=256, padding=True)
-            with torch.no_grad():
-                logits, _ = self._model(input_ids=enc["input_ids"], attention_mask=enc["attention_mask"])
-                probs = torch.softmax(logits, dim=-1)[0].tolist()
-            return self._pack(probs, "roberta_torch")
+            try:
+                import torch
+                enc = self._tokenizer(text, return_tensors="pt", truncation=True, max_length=256, padding=True)
+                with torch.no_grad():
+                    logits, _ = self._model(input_ids=enc["input_ids"].to(self._device),
+                                            attention_mask=enc["attention_mask"].to(self._device))
+                    probs = torch.softmax(logits, dim=-1)[0].cpu().tolist()
+                return self._pack(probs, "roberta_torch")
+            except Exception as exc:
+                report_inference_failure("RoBERTa", exc)
 
         lower = text.lower()
         calm_hits = sum(1 for t in CALM_TERMS if t in lower)

@@ -351,6 +351,10 @@ class CypherPipeline:
         ok, bad_seq = self.audit.verify_integrity()
         return {
             "status": "ok",
+            "model_status": {
+                "hubert": self.hubert.load_status,
+                "roberta": self.roberta.load_status,
+            },
             "backends": {
                 "stt": self.stt.active_backend,
                 "hubert": self.hubert.backend,

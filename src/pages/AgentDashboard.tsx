@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { AudioLines, LayoutDashboard, History } from "lucide-react";
+import { AudioLines, LayoutDashboard, History, Radio, MessagesSquare, ListChecks, Cpu } from "lucide-react";
 import { useApp } from "../context/AppContext";
 import AppLayout from "../components/layout/AppLayout";
 import CallControls from "../components/dashboard/CallControls";
@@ -7,21 +7,36 @@ import LiveTranscript from "../components/dashboard/LiveTranscript";
 import SuggestedQuestions from "../components/dashboard/SuggestedQuestions";
 import AudioUploadPanel from "../components/dashboard/AudioUploadPanel";
 import AgentClaimsTab from "../components/dashboard/AgentClaimsTab";
+import MetricCards from "../components/dashboard/MetricCards";
+import ModelStatusPanel from "../components/dashboard/ModelStatusPanel";
+import { StressTrend } from "../components/dashboard/WorkspaceCharts";
+import { useAuth } from "../context/AuthContext";
 
 export default function AgentDashboard() {
   const { state } = useApp();
+  const { requestedRole, agent } = useAuth();
   const [tab, setTab] = useState<"live" | "history">("live");
-  const { call, stressResult } = state.activeCall;
+  const { call, stressResult, transcripts, questions, analysisEngine } = state.activeCall;
   return <AppLayout><div className="workspace page-width">
     <div className="page-heading">
       <div><p className="eyebrow">Claims workspace</p><h1>Live workspace</h1>
         <p className="page-description">Capture conversations and review the next questions.</p></div>
       <CallControls/>
     </div>
+    {requestedRole === "supervisor" && agent?.role === "agent" && <p className="role-notice" role="status">
+      Supervisor access was requested. An administrator must approve it before the review queue is available.
+    </p>}
+    <MetricCards metrics={[
+      {label: "Session", value: call ? "Active" : "Ready", detail: "Current workspace", icon: Radio},
+      {label: "Transcript turns", value: transcripts.length, detail: "Current session", icon: MessagesSquare},
+      {label: "Open questions", value: questions.filter(q => !q.is_answered).length, detail: "Follow-ups pending", icon: ListChecks},
+      {label: "Analysis engine", value: analysisEngine === "ml_api" ? "API" : analysisEngine === "browser_dsp" ? "Browser" : analysisEngine === "supabase_edge" ? "Edge" : "Idle", detail: "Latest analysis", icon: Cpu},
+    ]}/>
     <div className="workspace-tabs" role="tablist" aria-label="Workspace views">
       <button role="tab" aria-selected={tab === "live"} className={tab === "live" ? "tab active" : "tab"} onClick={() => setTab("live")}><LayoutDashboard size={16}/> Live console</button>
       <button role="tab" aria-selected={tab === "history"} className={tab === "history" ? "tab active" : "tab"} onClick={() => setTab("history")}><History size={16}/> Session history</button>
     </div>
+    {tab === "live" && <StressTrend metrics={state.activeCall.stressMetrics}/>}
     <div className="workspace-grid" style={{display: tab === "live" ? undefined : "none"}}>
       <div className="input-column">
         <AudioUploadPanel/>
@@ -34,6 +49,7 @@ export default function AgentDashboard() {
             <p className="field-help">Signals appear when caller audio is captured.</p>}
           <p className="field-help">Estimates can be affected by noise. Review them alongside the conversation.</p>
         </section>
+        <ModelStatusPanel/>
       </div>
       <LiveTranscript/>
       <SuggestedQuestions key={call?.id ?? "idle"}/>

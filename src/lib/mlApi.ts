@@ -98,6 +98,7 @@ export interface MLSegmentResponse {
     decision_mode: "human_review_only";
     automated_fraud_decision: false;
     requires_human_review: boolean;
+    model_backends?: { speech: string; text: string; fusion: string };
   };
   scoring: {
     stress: number;

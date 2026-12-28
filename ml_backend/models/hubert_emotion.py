@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Dict, List, Optional, Sequence
 
 from ml_backend.audio.features import AcousticFeatures
+from ml_backend.models.checkpoints import checkpoint_available, load_checkpoint, model_device, report_load_failure, report_inference_failure
 
 EMOTION_LABELS: tuple[str, ...] = ("calm", "neutral", "anxious", "frustrated", "distressed")
 
@@ -107,26 +107,31 @@ class HuBERTEmotionService:
         self.labels = tuple(labels)
         self._model = None
         self._processor = None
+        self._device = None
         self.backend = "prosodic_fallback"
-        if enable_hf_load or (checkpoint_path and Path(checkpoint_path).exists()):
+        self.load_status = "checkpoint_missing"
+        # A pretrained encoder alone leaves the emotion head randomly initialized.
+        if checkpoint_available(checkpoint_path):
             self._try_load()
 
     def _try_load(self) -> None:
         try:
-            import torch
             from transformers import AutoFeatureExtractor
 
+            weights = load_checkpoint(self.checkpoint_path, self.model_name, self.labels)
+            device = model_device()
             self._processor = AutoFeatureExtractor.from_pretrained(self.model_name)
             model = build_hubert_classifier(self.model_name, num_classes=len(self.labels))
-            if self.checkpoint_path and Path(self.checkpoint_path).exists():
-                state = torch.load(self.checkpoint_path, map_location="cpu")
-                model.load_state_dict(state["model_state_dict"] if "model_state_dict" in state else state)
-            model.eval()
+            model.load_state_dict(weights, strict=True)
+            model.to(device).eval()
+            self._device = device
             self._model = model
             self.backend = "hubert_torch"
-        except Exception:
+            self.load_status = "loaded"
+        except Exception as exc:
             self._model = None
             self.backend = "prosodic_fallback"
+            self.load_status = report_load_failure("HuBERT", exc)
 
     def predict(
         self,
@@ -135,19 +140,10 @@ class HuBERTEmotionService:
         sample_rate: int = 16000,
     ) -> SpeechEmotionPrediction:
         if self._model is not None and self._processor is not None and waveform is not None and len(waveform) > 0:
-            import torch
-
-            inputs = self._processor(list(waveform), sampling_rate=sample_rate, return_tensors="pt", padding=True)
-            ac_tensor = torch.tensor([acoustic.feature_vector], dtype=torch.float32)
-            with torch.no_grad():
-                logits, pooled = self._model(
-                    input_values=inputs["input_values"],
-                    acoustic_features=ac_tensor,
-                    attention_mask=inputs.get("attention_mask"),
-                )
-                probs = torch.softmax(logits, dim=-1)[0].tolist()
-                emb = pooled[0][:16].tolist()
-            return self._pack(probs, emb, "hubert_torch", acoustic)
+            try:
+                return self._predict_torch(acoustic, waveform, sample_rate)
+            except Exception as exc:
+                report_inference_failure("HuBERT", exc)
 
         # Deterministic prosodic-DSP baseline scorer (no random noise).
         jitter_z = min(acoustic.jitter_local / 0.035, 1.5)
@@ -161,15 +157,35 @@ class HuBERTEmotionService:
 
         agitation = 0.24 * jitter_z + 0.16 * shimmer_z + 0.20 * pitch_z + 0.16 * rate_z + 0.12 * vol_z + 0.12 * tone_z
         logits = [
-            1.4 - 2.1 * agitation - 0.5 * pause_z,  # calm
-            1.2 - 1.1 * abs(agitation - 0.25),  # neutral
-            -0.2 + 1.5 * agitation + 0.7 * pause_z,  # anxious
-            -0.5 + 1.8 * agitation + 0.4 * vol_z,  # frustrated
-            -1.0 + 2.4 * agitation + 0.5 * tone_z + noise_penalty * 0.3,  # distressed
+            1.4 - 2.1 * agitation - 0.5 * pause_z,
+            1.2 - 1.1 * abs(agitation - 0.25),
+            -0.2 + 1.5 * agitation + 0.7 * pause_z,
+            -0.5 + 1.8 * agitation + 0.4 * vol_z,
+            -1.0 + 2.4 * agitation + 0.5 * tone_z + noise_penalty * 0.3,
         ]
         probs = _softmax(logits)
         emb = acoustic.feature_vector[:12] + [0.0, 0.0, 0.0, 0.0]
         return self._pack(probs, emb, "prosodic_fallback", acoustic)
+
+    def _predict_torch(self, acoustic: AcousticFeatures, waveform: Sequence[float], sample_rate: int):
+        import torch
+
+        if sample_rate != 16000:
+            import numpy as np
+            samples = np.asarray(waveform, dtype=np.float32)
+            count = max(1, round(len(samples) * 16000 / sample_rate))
+            waveform = np.interp(np.linspace(0, len(samples) - 1, count), np.arange(len(samples)), samples).tolist()
+        inputs = self._processor(list(waveform), sampling_rate=16000, return_tensors="pt", padding=True)
+        ac_tensor = torch.tensor([acoustic.feature_vector], dtype=torch.float32, device=self._device)
+        with torch.no_grad():
+            logits, pooled = self._model(
+                input_values=inputs["input_values"].to(self._device),
+                acoustic_features=ac_tensor,
+                attention_mask=inputs["attention_mask"].to(self._device) if "attention_mask" in inputs else None,
+            )
+            probs = torch.softmax(logits, dim=-1)[0].cpu().tolist()
+            emb = pooled[0][:16].cpu().tolist()
+        return self._pack(probs, emb, "hubert_torch", acoustic)
 
     def _pack(self, probs: List[float], emb: List[float], backend: str, acoustic: AcousticFeatures) -> SpeechEmotionPrediction:
         prob_map = {lbl: round(float(p), 4) for lbl, p in zip(self.labels, probs)}

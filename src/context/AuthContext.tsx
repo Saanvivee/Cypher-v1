@@ -8,6 +8,7 @@ interface LocalAccountRecord {
   email: string;
   name: string;
   role: UserRole;
+  requestedRole?: "agent" | "supervisor";
   department: string;
   passwordHash: string;
   salt: string;
@@ -20,6 +21,7 @@ interface AuthContextValue {
   authError: string;
   recovering: boolean;
   demoRole: "agent" | "supervisor" | null;
+  requestedRole: "agent" | "supervisor" | null;
   updatePassword: (password: string) => Promise<{ error: string | null }>;
   authMode: "supabase" | "local";
   signIn: (email: string, password: string) => Promise<{ error: string | null }>;
@@ -93,6 +95,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [authError, setAuthError] = useState("");
   const [recovering, setRecovering] = useState(false);
   const [demoRole, setDemoRole] = useState<"agent" | "supervisor" | null>(null);
+  const [requestedRole, setRequestedRole] = useState<"agent" | "supervisor" | null>(null);
 
   const authMode: "supabase" | "local" = isSupabaseConfigured ? "supabase" : "local";
 
@@ -107,6 +110,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     sessionStorage.removeItem("cypher_demo_user");
     setUser(null);
     setAgent(null);
+    setRequestedRole(null);
   };
 
   const fetchOrCreateSupabaseAgent = useCallback(
@@ -161,7 +165,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (stored) {
         try {
           const parsed = JSON.parse(stored);
-          if (parsed?.user && parsed?.agent) { setUser(parsed.user); setAgent(parsed.agent); }
+          if (parsed?.user && parsed?.agent) {
+            setUser(parsed.user); setAgent(parsed.agent);
+            const account = loadLocalAccounts().find(a => a.id === parsed.user.id);
+            setRequestedRole(account?.requestedRole === "supervisor" ? "supervisor" : null);
+          }
         } catch { sessionStorage.removeItem(SESSION_KEY); }
       }
       setLoading(false);
@@ -180,6 +188,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
       if (event === "PASSWORD_RECOVERY") setRecovering(true);
       const u = session.user;
+      setRequestedRole(u.user_metadata?.requested_role === "supervisor" ? "supervisor" : null);
       setUser({ id: u.id, email: u.email ?? "" });
       window.setTimeout(() => {
         if (!live || revision !== current) return;
@@ -250,6 +259,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       role: match.role,
       department: match.department,
     });
+    setRequestedRole(match.requestedRole === "supervisor" ? "supervisor" : null);
     persistSession({ id: match.id, email: match.email }, profile);
     return { error: null };
   };
@@ -268,8 +278,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (!cleanEmail || !cleanEmail.includes("@")) {
       return { error: "Please enter a valid email address." };
     }
-    if (params.password.length < 6) {
-      return { error: "Password must be at least 6 characters." };
+    if (params.password.length < 8) {
+      return { error: "Password must be at least 8 characters." };
     }
     sessionStorage.removeItem("cypher_demo_user");
 
@@ -281,6 +291,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           data: {
             name: cleanName,
             role: "agent",
+            requested_role: params.role,
             department: params.department || (params.role === "supervisor" ? "Claims Operations" : "Claims Intake"),
           },
         },
@@ -313,7 +324,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       id,
       email: cleanEmail,
       name: cleanName,
-      role: params.role,
+      role: "agent",
+      requestedRole: params.role,
       department: dept,
       passwordHash,
       salt,
@@ -324,9 +336,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       userId: id,
       email: cleanEmail,
       name: cleanName,
-      role: params.role,
+      role: "agent",
       department: dept,
     });
+    setRequestedRole(params.role === "supervisor" ? "supervisor" : null);
     persistSession({ id, email: cleanEmail }, profile);
     return { error: null };
   };
@@ -378,7 +391,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   return (
     <AuthContext.Provider
-      value={{ user, agent, loading, authError, recovering, demoRole, updatePassword, authMode, signIn, signUp, resetPassword, signOut, demoSignIn }}
+      value={{ user, agent, loading, authError, recovering, demoRole, requestedRole, updatePassword, authMode, signIn, signUp, resetPassword, signOut, demoSignIn }}
     >
       {children}
     </AuthContext.Provider>
