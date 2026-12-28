@@ -163,4 +163,4 @@ export interface AnalyticsSnapshot {
   sentiment_breakdown: { label: string; count: number; color: string }[];
 }
 
-export type Page = "login" | "agent" | "supervisor" | "analytics";
+export type Page = "login" | "overview" | "analysis" | "claims" | "agent" | "analytics" | "knowledge" | "supervisor" | "settings";

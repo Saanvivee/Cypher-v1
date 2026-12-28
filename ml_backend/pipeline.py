@@ -144,6 +144,16 @@ class CypherPipeline:
             stt_res = self.stt.transcribe(waveform, language_hint=language_hint, fallback_text="", sample_rate=sample_rate)
             raw_text = stt_res.text
             stt_meta = {"backend": stt_res.backend, "latency_ms": stt_res.latency_ms, "language": stt_res.language}
+            segments = [
+                {"start": s["start"], "end": s["end"],
+                 "text": redact_pii(str(s["text"]))[0] if self.config.governance.redact_pii_before_logging else str(s["text"])}
+                for s in stt_res.segments if all(k in s for k in ("start", "end", "text"))
+            ]
+            # Omit segments if a sensitive value crosses a segment boundary.
+            joined = " ".join(str(s["text"]) for s in segments).strip()
+            expected = redact_pii(raw_text)[0] if self.config.governance.redact_pii_before_logging else raw_text
+            if joined == expected.strip():
+                stt_meta["segments"] = segments
 
         # 2. Acoustic DSP (pitch, jitter, shimmer, SNR, ambient noise, tone change).
         acoustic: Optional[AcousticFeatures] = None
@@ -288,6 +298,12 @@ class CypherPipeline:
                 "confidence": text_pred.confidence,
             },
             "acoustic": acoustic.to_dict() if acoustic else None,
+            "model_predictions": {
+                "speech": ({"label": speech_pred.label, "confidence": speech_pred.confidence,
+                            "backend": speech_pred.backend} if speech_pred else None),
+                "text": {"label": text_pred.label, "confidence": text_pred.confidence,
+                         "backend": text_pred.backend},
+            },
             "stress": fused.to_dict(),
             "scoring": triage.to_dict(),
             "questions": [q.to_dict() for q in questions],

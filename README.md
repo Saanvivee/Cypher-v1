@@ -6,6 +6,50 @@ Cypher brings microphone capture, transcription, voice-signal estimates, policy-
 
 [Live application](https://cypher-gamma-ten.vercel.app/) · [API setup](#run-the-analysis-service) · [Architecture](#architecture)
 
+## Workspace interface
+
+The authenticated workspace opens on **Overview**. Use the sidebar to access
+New analysis, Claims, Audio intelligence, Analytics, Knowledge base, Review queue
+and Settings. Analytics and the shared queue require supervisor or admin access.
+The sidebar becomes an icon rail on tablets and a drawer on mobile. Theme
+preferences are available in the header and Settings.
+
+New analysis submits consent followed by either a PCM WAV recording or a
+transcript to the configured API. The service publishes its upload limits at
+`/health`. Audio transcription requires a real STT backend. The result displays
+the reported model backends, available acoustic signals and any returned segment
+timestamps. Reports can be downloaded as JSON and may contain sensitive data.
+The API returns a single analysis response, so the interface only reports
+observable request stages.
+
+Overview and charts reflect the records returned by the service. The shared
+queue is limited to 100 entries. Policyholder names and timestamps are displayed
+only when available. Supervisors can assign a conversation to themselves, mark
+it reviewed, or escalate it after confirmation. Review state and action history
+are stored in Supabase through the authenticated API.
+The current ML service keeps claim context in memory, which is lost on restart.
+
+To enable review actions, apply
+`supabase/migrations/20261228000004_review_actions.sql` after the earlier
+migrations. The API must have `CYPHER_SUPABASE_URL` and
+`CYPHER_SUPABASE_ANON_KEY` configured and require authentication. Actions stay
+unavailable if the migration or storage connection is missing.
+
+The bundled policy library contains example documents. Validate them against
+approved policy wording before use. Self-service supervisor access is enabled
+by the included migration for the requested demo workflow. Restrict role
+assignment to administrators before handling real customer records.
+
+### Interface verification
+
+~~~bash
+npm run typecheck
+npm run lint
+npm run build
+npm test
+python -m pytest ml_backend/tests -q
+~~~
+
 ## What you can explore
 
 | Workspace | Capabilities |

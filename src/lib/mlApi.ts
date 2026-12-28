@@ -46,12 +46,17 @@ export interface AgentClaimRecord {
 export interface MLSegmentResponse {
   call_id: string;
   transcript_text?: string;
+  model_predictions?: {
+    speech: { label: string; confidence: number; backend: string } | null;
+    text: { label: string; confidence: number; backend: string };
+  };
   latency_ms: number;
   meets_latency_slo: boolean;
   stt?: {
     backend: string;
     latency_ms: number;
     language?: string;
+    segments?: Array<{ start: number; end: number; text: string }>;
   };
   nlp: {
     sentiment_score: number;
@@ -235,10 +240,25 @@ export interface ReviewQueueItem {
   updated_at: string;
 }
 
+export interface ReviewState {
+  call_id: string;
+  status: "pending" | "reviewed" | "escalated";
+  assigned_to: string | null;
+  updated_by: string | null;
+  updated_at: string;
+}
+export type ReviewAction = "assign" | "review" | "escalate";
+
 export async function fetchReviewQueue() {
-  return mlFetch<{ queue: ReviewQueueItem[] }>("/api/v1/triage/queue?limit=100");
+  return mlFetch<{ queue: ReviewQueueItem[]; metrics?: { total_tracked_claims?: number; queue_depth?: number };
+    reviews?: ReviewState[]; review_actions_available?: boolean }>("/api/v1/triage/queue?limit=100");
 }
 
+export async function applyReviewAction(callId: string, action: ReviewAction) {
+  return mlFetch<ReviewState>("/api/v1/triage/calls/" + encodeURIComponent(callId) + "/review", {
+    method: "POST", body: JSON.stringify({ action }),
+  });
+}
 export async function fetchReviewCallContext(callId: string) {
   return mlFetch<{ claim: AgentClaimRecord }>(`/api/v1/triage/calls/${encodeURIComponent(callId)}`);
 }

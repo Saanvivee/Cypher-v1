@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import os
+import io
 import threading
-from typing import List, Optional
+import wave
+from typing import List, Optional, Literal
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
 from starlette.responses import JSONResponse
 from ml_backend.api.auth import AUTH_REQUIRED, authenticate
+from ml_backend.api import review_store
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
@@ -17,6 +20,7 @@ from ml_backend.config import get_config
 from ml_backend.pipeline import CypherPipeline
 
 config = get_config()
+MAX_AUDIO_BYTES = 20 * 1024 * 1024
 app = FastAPI(
     title="Cypher Real-Time Insurance ML API",
     version="0.1.0",
@@ -115,6 +119,10 @@ class AnswerQuestionRequest(BaseModel):
     agent_id: str = "agent_default"
 
 
+class ReviewActionRequest(BaseModel):
+    action: Literal["assign", "review", "escalate"]
+
+
 class PolicySearchRequest(BaseModel):
     query: str
     claim_type: Optional[str] = None
@@ -123,7 +131,14 @@ class PolicySearchRequest(BaseModel):
 
 @app.get("/health")
 def health():
-    return pipeline.health()
+    return {
+        **pipeline.health(),
+        "audio_constraints": {
+            "formats": ["PCM WAV (8-bit or 16-bit)"],
+            "max_seconds": config.model.max_audio_seconds,
+            "max_bytes": MAX_AUDIO_BYTES,
+        },
+    }
 
 
 @app.post("/api/v1/consent")
@@ -191,8 +206,15 @@ async def analyze_audio(
     authorize_call(request, call_id, agent_id)
     if AUTH_REQUIRED and bypass_consent_for_demo:
         raise HTTPException(403, "Consent bypass is disabled.")
-    raw = await audio.read()
+    raw = await audio.read(MAX_AUDIO_BYTES + 1)
+    if len(raw) > MAX_AUDIO_BYTES:
+        raise HTTPException(status_code=413, detail="Audio exceeds the upload size limit.")
     try:
+        with wave.open(io.BytesIO(raw), "rb") as wav:
+            if wav.getframerate() <= 0 or wav.getnframes() <= 0:
+                raise ValueError("Audio must contain samples at a positive sample rate.")
+            if wav.getnframes() / wav.getframerate() > config.model.max_audio_seconds:
+                raise ValueError("Audio exceeds the configured duration limit.")
         samples, sr = decode_wav_bytes(raw)
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"Invalid PCM WAV audio: {exc}") from exc
@@ -235,8 +257,28 @@ def get_agent_claims(agent_id: str):
 
 
 @app.get("/api/v1/triage/queue")
-def get_triage_queue(limit: int = 50):
-    return {"queue": pipeline.triage.get_queue(limit=limit), "metrics": pipeline.triage.get_metrics()}
+async def get_triage_queue(request: Request, limit: int = 50):
+    queue = pipeline.triage.get_queue(limit=max(1, min(limit, 100)))
+    reviews, available = [], False
+    if AUTH_REQUIRED:
+        try:
+            reviews = await review_store.read_reviews(request, [str(item["call_id"]) for item in queue])
+            available = True
+        except HTTPException:
+            pass
+    return {"queue": queue, "metrics": pipeline.triage.get_metrics(),
+            "reviews": reviews, "review_actions_available": available}
+
+
+@app.post("/api/v1/triage/calls/{call_id}/review")
+async def review_call(call_id: str, req: ReviewActionRequest, request: Request):
+    if not AUTH_REQUIRED:
+        raise HTTPException(503, "Persistent review actions require authenticated Supabase.")
+    if not 1 <= len(call_id) <= 200:
+        raise HTTPException(400, "Invalid conversation ID.")
+    if pipeline.triage.get_call_context(call_id) is None:
+        raise HTTPException(404, "No recorded context is available for this call.")
+    return await review_store.apply_review(request, call_id, req.action)
 
 
 @app.get("/api/v1/triage/calls/{call_id}")

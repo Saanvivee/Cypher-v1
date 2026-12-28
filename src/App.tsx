@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { AppProvider, useApp } from "./context/AppContext";
 import { AuthProvider, useAuth } from "./context/AuthContext";
 import Login from "./pages/Login";
@@ -9,10 +9,18 @@ import SupervisorDashboard from "./pages/SupervisorDashboard";
 import AnalyticsDashboard from "./pages/AnalyticsDashboard";
 import DemoWorkspace from "./pages/DemoWorkspace";
 import { ThemeProvider } from "./context/ThemeContext";
+import type { Page } from "./types";
+import Overview from "./pages/Overview";
+import NewAnalysis from "./pages/NewAnalysis";
+import ClaimsPage from "./pages/ClaimsPage";
+import KnowledgePage from "./pages/KnowledgePage";
+import SettingsPage from "./pages/SettingsPage";
+import { pageFromLocation } from "./lib/navigation";
 
 function Router() {
   const { state, dispatch } = useApp();
   const { agent, loading, recovering, demoRole } = useAuth();
+  const lastPage = useRef<Page>("login");
 
   useEffect(() => {
     if (!loading && !agent && state.page !== "login") {
@@ -21,10 +29,30 @@ function Router() {
     if (!loading && agent && state.page === "login") {
       dispatch({
         type: "SET_PAGE",
-        payload: agent.role === "supervisor" || agent.role === "admin" ? "supervisor" : "agent",
+        payload: pageFromLocation(window.location.hash, agent.role) ?? "overview",
       });
     }
   }, [agent, loading, state.page, dispatch]);
+
+  useEffect(() => {
+    if (!agent || state.page === "login" || demoRole) { lastPage.current = "login"; return; }
+    const hash = `#/${state.page}`;
+    if (window.location.hash !== hash) {
+      if (lastPage.current === "login") window.history.replaceState(null, "", hash);
+      else window.history.pushState(null, "", hash);
+    }
+    lastPage.current = state.page;
+  }, [agent, state.page, demoRole]);
+  useEffect(() => {
+    const onLocation = () => {
+      const page = pageFromLocation(window.location.hash, agent?.role);
+      if (agent && page && !state.isRecording && !state.activeCall.isProcessing) dispatch({ type: "SET_PAGE", payload: page });
+      else if (agent && state.page !== "login") window.history.replaceState(null, "", "#/" + state.page);
+    };
+    window.addEventListener("popstate", onLocation);
+    window.addEventListener("hashchange", onLocation);
+    return () => { window.removeEventListener("popstate", onLocation); window.removeEventListener("hashchange", onLocation); };
+  }, [agent, dispatch, state.page, state.isRecording, state.activeCall.isProcessing]);
 
   if (demoRole) return <DemoWorkspace />;
   if (import.meta.env.PROD && !isSupabaseConfigured && import.meta.env.VITE_ENABLE_LOCAL_PREVIEW !== "true") {
@@ -48,6 +76,11 @@ function Router() {
   }
 
   if (state.page === "login" || !agent) return <Login />;
+  if (state.page === "overview") return <Overview />;
+  if (state.page === "analysis") return <NewAnalysis />;
+  if (state.page === "claims") return <ClaimsPage />;
+  if (state.page === "knowledge") return <KnowledgePage />;
+  if (state.page === "settings") return <SettingsPage />;
   if (state.page === "agent") return <CallProvider><AgentDashboard /></CallProvider>;
   if (state.page === "supervisor" && agent.role !== "agent") return <SupervisorDashboard />;
   if (state.page === "analytics" && agent.role !== "agent") return <AnalyticsDashboard />;
