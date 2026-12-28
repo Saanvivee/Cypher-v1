@@ -16,6 +16,8 @@ interface ActiveCallState {
   stressResult: StressResult | null;
   scoringResult: ScoringResult | null;
   agentGuidance: string[];
+  interimTranscript: string;
+  analysisEngine: "ml_api" | "supabase_edge" | "browser_dsp" | null;
   isProcessing: boolean;
 }
 
@@ -42,6 +44,8 @@ type AppAction =
   | { type: "SET_STRESS_RESULT"; payload: StressResult }
   | { type: "SET_SCORING_RESULT"; payload: ScoringResult }
   | { type: "SET_AGENT_GUIDANCE"; payload: string[] }
+  | { type: "SET_INTERIM_TRANSCRIPT"; payload: string }
+  | { type: "SET_ANALYSIS_ENGINE"; payload: ActiveCallState["analysisEngine"] }
   | { type: "SET_PROCESSING"; payload: boolean }
   | { type: "UPDATE_CALL_METRICS"; payload: Partial<Call> }
   | { type: "SET_ALL_CALLS"; payload: Call[] }
@@ -61,6 +65,8 @@ const initialActiveCall: ActiveCallState = {
   stressResult: null,
   scoringResult: null,
   agentGuidance: [],
+  interimTranscript: "",
+  analysisEngine: null,
   isProcessing: false,
 };
 
@@ -172,6 +178,18 @@ function appReducer(state: AppState, action: AppAction): AppState {
       return {
         ...state,
         activeCall: { ...state.activeCall, agentGuidance: action.payload },
+      };
+
+    case "SET_INTERIM_TRANSCRIPT":
+      return {
+        ...state,
+        activeCall: { ...state.activeCall, interimTranscript: action.payload },
+      };
+
+    case "SET_ANALYSIS_ENGINE":
+      return {
+        ...state,
+        activeCall: { ...state.activeCall, analysisEngine: action.payload },
       };
 
     case "SET_PROCESSING":

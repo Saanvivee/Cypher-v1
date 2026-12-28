@@ -59,7 +59,9 @@ export default function Header() {
         )}
 
         <button
+          type="button"
           onClick={() => dispatch({ type: "TOGGLE_DARK_MODE" })}
+          title={darkMode ? "Switch to light mode" : "Switch to dark mode"}
           className="w-8 h-8 rounded-lg bg-slate-800 hover:bg-slate-700 flex items-center justify-center transition-colors"
         >
           {darkMode
@@ -67,9 +69,16 @@ export default function Header() {
             : <Moon className="w-4 h-4 text-slate-400" />}
         </button>
 
-        <button className="relative w-8 h-8 rounded-lg bg-slate-800 hover:bg-slate-700 flex items-center justify-center transition-colors">
+        <button
+          type="button"
+          onClick={() => dispatch({ type: "SET_NOTIFICATION", payload: { message: "No unread escalations. High-stress calls appear here automatically.", type: "info" } })}
+          title="Notifications"
+          className="relative w-8 h-8 rounded-lg bg-slate-800 hover:bg-slate-700 flex items-center justify-center transition-colors"
+        >
           <Bell className="w-4 h-4 text-slate-400" />
-          <span className="absolute top-1 right-1 w-2 h-2 bg-red-500 rounded-full border border-slate-900" />
+          {call && call.stress_level >= 65 && (
+            <span className="absolute top-1 right-1 w-2 h-2 bg-red-500 rounded-full border border-slate-900" />
+          )}
         </button>
 
         <div className="flex items-center gap-2 pl-3 border-l border-slate-700">

@@ -121,12 +121,20 @@ export interface StressResult {
   score: number;
   confidence: number;
   level: StressLevel;
+  emotion_label?: string;
   contributing_factors: string[];
   pitch_variance: number;
   speech_rate: number;
   pause_frequency: number;
   volume_variance: number;
+  shakiness_score?: number;
+  tone_change_delta?: number;
+  ambient_noise_level?: string;
+  snr_db?: number;
   recommendation: string;
+  decision_mode?: "human_review_only";
+  automated_fraud_decision?: boolean;
+  requires_human_review?: boolean;
 }
 
 export interface ScoringResult {

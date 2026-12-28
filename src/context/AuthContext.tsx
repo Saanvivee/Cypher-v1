@@ -1,18 +1,40 @@
 import { createContext, useContext, useEffect, useState, useCallback } from "react";
 import type { ReactNode } from "react";
-import { supabase } from "../lib/supabase";
-import type { Agent } from "../types";
+import { supabase, isSupabaseConfigured } from "../lib/supabase";
+import type { Agent, UserRole } from "../types";
+
+interface LocalAccountRecord {
+  id: string;
+  email: string;
+  name: string;
+  role: UserRole;
+  department: string;
+  passwordHash: string;
+  salt: string;
+}
 
 interface AuthContextValue {
   user: { id: string; email: string } | null;
   agent: Agent | null;
   loading: boolean;
+  authMode: "supabase" | "local";
   signIn: (email: string, password: string) => Promise<{ error: string | null }>;
+  signUp: (params: {
+    email: string;
+    password: string;
+    name: string;
+    role: "agent" | "supervisor";
+    department?: string;
+  }) => Promise<{ error: string | null; needsEmailConfirmation?: boolean }>;
+  resetPassword: (email: string) => Promise<{ error: string | null; message?: string }>;
   signOut: () => Promise<void>;
   demoSignIn: (role: "agent" | "supervisor") => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
+
+const LOCAL_ACCOUNTS_KEY = "cypher_local_accounts_v1";
+const SESSION_KEY = "cypher_active_session_v1";
 
 const DEMO_AGENT: Agent = {
   id: "demo-agent-001",
@@ -22,8 +44,8 @@ const DEMO_AGENT: Agent = {
   role: "agent",
   status: "available",
   avatar_url: "",
-  department: "Auto Claims",
-  calls_handled: 247,
+  department: "Auto & Health Claims",
+  calls_handled: 18,
   avg_stress_score: 42,
   created_at: new Date().toISOString(),
   updated_at: new Date().toISOString(),
@@ -38,80 +60,352 @@ const DEMO_SUPERVISOR: Agent = {
   status: "available",
   avatar_url: "",
   department: "Claims Operations",
-  calls_handled: 1432,
+  calls_handled: 142,
   avg_stress_score: 38,
   created_at: new Date().toISOString(),
   updated_at: new Date().toISOString(),
 };
+
+async function sha256Hex(input: string): Promise<string> {
+  const bytes = new TextEncoder().encode(input);
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(digest))
+    .map(b => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+function loadLocalAccounts(): LocalAccountRecord[] {
+  try {
+    const raw = localStorage.getItem(LOCAL_ACCOUNTS_KEY);
+    return raw ? (JSON.parse(raw) as LocalAccountRecord[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveLocalAccounts(accounts: LocalAccountRecord[]) {
+  localStorage.setItem(LOCAL_ACCOUNTS_KEY, JSON.stringify(accounts));
+}
+
+function buildAgentProfile(params: {
+  id: string;
+  userId: string;
+  email: string;
+  name?: string;
+  role?: UserRole;
+  department?: string;
+}): Agent {
+  const now = new Date().toISOString();
+  const fallbackName = params.email.split("@")[0].replace(/[._-]+/g, " ");
+  return {
+    id: params.id,
+    user_id: params.userId,
+    name: params.name?.trim() || fallbackName.charAt(0).toUpperCase() + fallbackName.slice(1),
+    email: params.email,
+    role: params.role ?? "agent",
+    status: "available",
+    avatar_url: "",
+    department: params.department?.trim() || (params.role === "supervisor" ? "Claims Operations" : "Claims Intake"),
+    calls_handled: 0,
+    avg_stress_score: 0,
+    created_at: now,
+    updated_at: now,
+  };
+}
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<{ id: string; email: string } | null>(null);
   const [agent, setAgent] = useState<Agent | null>(null);
   const [loading, setLoading] = useState(true);
 
-  const fetchAgent = useCallback(async (userId: string) => {
-    const { data } = await supabase
-      .from("agents")
-      .select("*")
-      .eq("user_id", userId)
-      .maybeSingle();
-    if (data) setAgent(data as Agent);
-  }, []);
+  const authMode: "supabase" | "local" = isSupabaseConfigured ? "supabase" : "local";
+
+  const persistSession = (u: { id: string; email: string }, a: Agent) => {
+    setUser(u);
+    setAgent(a);
+    sessionStorage.setItem(SESSION_KEY, JSON.stringify({ user: u, agent: a }));
+  };
+
+  const clearSession = () => {
+    sessionStorage.removeItem(SESSION_KEY);
+    sessionStorage.removeItem("cypher_demo_user");
+    setUser(null);
+    setAgent(null);
+  };
+
+  const fetchOrCreateSupabaseAgent = useCallback(
+    async (userId: string, email: string, meta?: Record<string, unknown>) => {
+      if (!supabase) return buildAgentProfile({ id: userId, userId, email });
+      try {
+        const { data } = await supabase
+          .from("agents")
+          .select("*")
+          .eq("user_id", userId)
+          .maybeSingle();
+        if (data) {
+          const found = data as Agent;
+          setAgent(found);
+          return found;
+        }
+        const profile = buildAgentProfile({
+          id: userId,
+          userId,
+          email,
+          name: typeof meta?.name === "string" ? meta.name : undefined,
+          role: meta?.role === "supervisor" ? "supervisor" : "agent",
+          department: typeof meta?.department === "string" ? meta.department : undefined,
+        });
+        const { data: inserted } = await supabase
+          .from("agents")
+          .upsert(
+            {
+              user_id: userId,
+              name: profile.name,
+              email,
+              role: profile.role,
+              department: profile.department,
+              status: "available",
+            },
+            { onConflict: "email" }
+          )
+          .select()
+          .maybeSingle();
+        const finalAgent = (inserted as Agent) ?? profile;
+        setAgent(finalAgent);
+        return finalAgent;
+      } catch {
+        const fallback = buildAgentProfile({
+          id: userId,
+          userId,
+          email,
+          name: typeof meta?.name === "string" ? meta.name : undefined,
+          role: meta?.role === "supervisor" ? "supervisor" : "agent",
+        });
+        setAgent(fallback);
+        return fallback;
+      }
+    },
+    []
+  );
 
   useEffect(() => {
-    const stored = sessionStorage.getItem("cypher_demo_user");
+    const stored = sessionStorage.getItem(SESSION_KEY) ?? sessionStorage.getItem("cypher_demo_user");
     if (stored) {
-      const parsed = JSON.parse(stored);
-      setUser(parsed.user);
-      setAgent(parsed.agent);
+      try {
+        const parsed = JSON.parse(stored);
+        if (parsed?.user && parsed?.agent) {
+          setUser(parsed.user);
+          setAgent(parsed.agent);
+          setLoading(false);
+          return;
+        }
+      } catch {
+        sessionStorage.removeItem(SESSION_KEY);
+      }
+    }
+
+    if (!supabase) {
       setLoading(false);
       return;
     }
 
-    supabase.auth.getSession().then(({ data }) => {
-      if (data.session?.user) {
-        setUser({ id: data.session.user.id, email: data.session.user.email ?? "" });
-        fetchAgent(data.session.user.id);
-      }
-      setLoading(false);
-    });
+    supabase.auth
+      .getSession()
+      .then(async ({ data }) => {
+        if (data.session?.user) {
+          const u = data.session.user;
+          setUser({ id: u.id, email: u.email ?? "" });
+          await fetchOrCreateSupabaseAgent(u.id, u.email ?? "", u.user_metadata);
+        }
+      })
+      .finally(() => setLoading(false));
 
     const { data: listener } = supabase.auth.onAuthStateChange((event, session) => {
       if (event === "SIGNED_IN" && session?.user) {
-        setUser({ id: session.user.id, email: session.user.email ?? "" });
-        (async () => { await fetchAgent(session.user.id); })();
+        const u = session.user;
+        setUser({ id: u.id, email: u.email ?? "" });
+        void fetchOrCreateSupabaseAgent(u.id, u.email ?? "", u.user_metadata);
       } else if (event === "SIGNED_OUT") {
-        setUser(null);
-        setAgent(null);
+        clearSession();
       }
     });
 
-    return () => { listener.subscription.unsubscribe(); };
-  }, [fetchAgent]);
+    return () => {
+      listener.subscription.unsubscribe();
+    };
+  }, [fetchOrCreateSupabaseAgent]);
 
   const signIn = async (email: string, password: string) => {
-    const { error } = await supabase.auth.signInWithPassword({ email, password });
-    if (error) return { error: error.message };
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail || !cleanEmail.includes("@")) {
+      return { error: "Please enter a valid email address." };
+    }
+    if (!password || password.length < 6) {
+      return { error: "Password must be at least 6 characters." };
+    }
+    sessionStorage.removeItem("cypher_demo_user");
+
+    if (supabase) {
+      const { data, error } = await supabase.auth.signInWithPassword({
+        email: cleanEmail,
+        password,
+      });
+      if (error) {
+        if (error.message.toLowerCase().includes("email not confirmed")) {
+          return { error: "Please confirm your email address before signing in." };
+        }
+        return { error: error.message };
+      }
+      if (data.user) {
+        const profile = await fetchOrCreateSupabaseAgent(
+          data.user.id,
+          data.user.email ?? cleanEmail,
+          data.user.user_metadata
+        );
+        persistSession({ id: data.user.id, email: data.user.email ?? cleanEmail }, profile);
+      }
+      return { error: null };
+    }
+
+    // Local browser auth fallback when Supabase env vars aren't configured.
+    const accounts = loadLocalAccounts();
+    const match = accounts.find(a => a.email === cleanEmail);
+    if (!match) {
+      return {
+        error: "No local account found for this email. Switch to 'Create Account' or use Demo access.",
+      };
+    }
+    const candidateHash = await sha256Hex(`${match.salt}:${password}`);
+    if (candidateHash !== match.passwordHash) {
+      return { error: "Incorrect password. Please try again." };
+    }
+    const profile = buildAgentProfile({
+      id: match.id,
+      userId: match.id,
+      email: match.email,
+      name: match.name,
+      role: match.role,
+      department: match.department,
+    });
+    persistSession({ id: match.id, email: match.email }, profile);
     return { error: null };
   };
 
-  const signOut = async () => {
+  const signUp = async (params: {
+    email: string;
+    password: string;
+    name: string;
+    role: "agent" | "supervisor";
+    department?: string;
+  }) => {
+    const cleanEmail = params.email.trim().toLowerCase();
+    const cleanName = params.name.trim();
+    if (!cleanName) return { error: "Please enter your full name." };
+    if (!cleanEmail || !cleanEmail.includes("@")) {
+      return { error: "Please enter a valid email address." };
+    }
+    if (params.password.length < 6) {
+      return { error: "Password must be at least 6 characters." };
+    }
     sessionStorage.removeItem("cypher_demo_user");
-    await supabase.auth.signOut();
-    setUser(null);
-    setAgent(null);
+
+    if (supabase) {
+      const { data, error } = await supabase.auth.signUp({
+        email: cleanEmail,
+        password: params.password,
+        options: {
+          data: {
+            name: cleanName,
+            role: params.role,
+            department: params.department || (params.role === "supervisor" ? "Claims Operations" : "Claims Intake"),
+          },
+        },
+      });
+      if (error) return { error: error.message };
+      if (data.user && !data.session) {
+        return { error: null, needsEmailConfirmation: true };
+      }
+      if (data.user) {
+        const profile = await fetchOrCreateSupabaseAgent(data.user.id, cleanEmail, {
+          name: cleanName,
+          role: params.role,
+          department: params.department,
+        });
+        persistSession({ id: data.user.id, email: cleanEmail }, profile);
+      }
+      return { error: null };
+    }
+
+    // Local browser auth fallback.
+    const accounts = loadLocalAccounts();
+    if (accounts.some(a => a.email === cleanEmail)) {
+      return { error: "An account with this email already exists. Please sign in." };
+    }
+    const salt = crypto.randomUUID();
+    const passwordHash = await sha256Hex(`${salt}:${params.password}`);
+    const id = `local_${Date.now()}`;
+    const dept = params.department?.trim() || (params.role === "supervisor" ? "Claims Operations" : "Claims Intake");
+    accounts.push({
+      id,
+      email: cleanEmail,
+      name: cleanName,
+      role: params.role,
+      department: dept,
+      passwordHash,
+      salt,
+    });
+    saveLocalAccounts(accounts);
+    const profile = buildAgentProfile({
+      id,
+      userId: id,
+      email: cleanEmail,
+      name: cleanName,
+      role: params.role,
+      department: dept,
+    });
+    persistSession({ id, email: cleanEmail }, profile);
+    return { error: null };
+  };
+
+  const resetPassword = async (email: string) => {
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail || !cleanEmail.includes("@")) {
+      return { error: "Enter your email address first." };
+    }
+    if (supabase) {
+      const { error } = await supabase.auth.resetPasswordForEmail(cleanEmail, {
+        redirectTo: window.location.origin,
+      });
+      if (error) return { error: error.message };
+      return { error: null, message: "Password reset link sent. Check your inbox." };
+    }
+    return {
+      error: null,
+      message: "Local preview mode does not send emails. Create a new local account or use Demo access.",
+    };
+  };
+
+  const signOut = async () => {
+    if (supabase) {
+      try {
+        await supabase.auth.signOut();
+      } catch {
+        /* ignore */
+      }
+    }
+    clearSession();
   };
 
   const demoSignIn = async (role: "agent" | "supervisor") => {
     const demoAgent = role === "supervisor" ? DEMO_SUPERVISOR : DEMO_AGENT;
     const demoUser = { id: demoAgent.user_id, email: demoAgent.email };
-    setUser(demoUser);
-    setAgent(demoAgent);
-    sessionStorage.setItem("cypher_demo_user", JSON.stringify({ user: demoUser, agent: demoAgent }));
+    persistSession(demoUser, demoAgent);
   };
 
   return (
-    <AuthContext.Provider value={{ user, agent, loading, signIn, signOut, demoSignIn }}>
+    <AuthContext.Provider
+      value={{ user, agent, loading, authMode, signIn, signUp, resetPassword, signOut, demoSignIn }}
+    >
       {children}
     </AuthContext.Provider>
   );
