@@ -2,13 +2,15 @@ import { useEffect } from "react";
 import { AppProvider, useApp } from "./context/AppContext";
 import { AuthProvider, useAuth } from "./context/AuthContext";
 import Login from "./pages/Login";
+import { isSupabaseConfigured } from "./lib/supabase";
+import { CallProvider } from "./context/CallContext";
 import AgentDashboard from "./pages/AgentDashboard";
 import SupervisorDashboard from "./pages/SupervisorDashboard";
 import AnalyticsDashboard from "./pages/AnalyticsDashboard";
 
 function Router() {
   const { state, dispatch } = useApp();
-  const { agent, loading } = useAuth();
+  const { agent, loading, recovering } = useAuth();
 
   useEffect(() => {
     if (!loading && !agent && state.page !== "login") {
@@ -21,6 +23,11 @@ function Router() {
       });
     }
   }, [agent, loading, state.page, dispatch]);
+
+  if (import.meta.env.PROD && !isSupabaseConfigured && import.meta.env.VITE_ENABLE_LOCAL_PREVIEW !== "true") {
+    return <Login setupRequired />;
+  }
+  if (recovering) return <Login />;
 
   if (loading) {
     return (
@@ -39,8 +46,8 @@ function Router() {
 
   if (state.page === "login" || !agent) return <Login />;
   if (state.page === "agent") return <AgentDashboard />;
-  if (state.page === "supervisor") return <SupervisorDashboard />;
-  if (state.page === "analytics") return <AnalyticsDashboard />;
+  if (state.page === "supervisor" && agent.role !== "agent") return <SupervisorDashboard />;
+  if (state.page === "analytics" && agent.role !== "agent") return <AnalyticsDashboard />;
 
   return <AgentDashboard />;
 }
@@ -49,7 +56,7 @@ export default function App() {
   return (
     <AuthProvider>
       <AppProvider>
-        <Router />
+        <CallProvider><Router /></CallProvider>
       </AppProvider>
     </AuthProvider>
   );

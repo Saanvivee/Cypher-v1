@@ -144,14 +144,25 @@ class StreamingSTT:
         waveform_or_path,
         language_hint: Optional[str] = None,
         fallback_text: str = "",
+        sample_rate: int = 16000,
     ) -> STTResult:
         t0 = time.perf_counter()
+        if self.active_backend in ("faster_whisper", "whisper") and not isinstance(waveform_or_path, (str, bytes)):
+            import numpy as np
+            audio = np.asarray(waveform_or_path, dtype=np.float32)
+            if sample_rate <= 0:
+                raise ValueError("Sample rate must be positive")
+            if sample_rate != 16000 and len(audio):
+                size = max(1, round(len(audio) * 16000 / sample_rate))
+                audio = np.interp(np.arange(size) * sample_rate / 16000, np.arange(len(audio)), audio).astype(np.float32)
+            waveform_or_path = audio
         if self.active_backend == "faster_whisper" and self._model is not None:
             segments_iter, info = self._model.transcribe(
                 waveform_or_path,
                 language=language_hint,
                 vad_filter=True,
-                beam_size=1,
+                beam_size=3,
+                condition_on_previous_text=False,
             )
             segs = []
             parts = []

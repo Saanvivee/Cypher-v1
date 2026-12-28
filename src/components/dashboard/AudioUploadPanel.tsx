@@ -1,287 +1,190 @@
-import { useRef, useState } from "react";
-import { Mic, Square, Upload, ShieldCheck, AudioLines, AlertCircle, Languages } from "lucide-react";
-import {
-  isSpeechRecognitionSupported,
-  LiveSpeechTranscriber,
-  MicWavRecorder,
-} from "../../lib/audioWav";
-import { isMLBackendConfigured, type MLSegmentResponse } from "../../lib/mlApi";
+import { useEffect, useRef, useState } from "react";
+import { AudioLines, Download, Mic, Square, Upload, AlertCircle } from "lucide-react";
+import { LiveSpeechTranscriber, MicWavRecorder, encodeMonoPcmWav, isSpeechRecognitionSupported } from "../../lib/audioWav";
+import { isMLBackendConfigured } from "../../lib/mlApi";
 import { useApp } from "../../context/AppContext";
 import { useCallSimulator } from "../../hooks/useCallSimulator";
 import type { ClaimType } from "../../types";
 
-const CLAIM_OPTIONS: ClaimType[] = ["auto", "home", "health", "life", "commercial", "liability"];
-const LANG_OPTIONS = [
-  { code: "en-IN", label: "English (IN)" },
-  { code: "en-US", label: "English (US)" },
-  { code: "hi-IN", label: "Hindi" },
-  { code: "ta-IN", label: "Tamil" },
-  { code: "te-IN", label: "Telugu" },
-  { code: "bn-IN", label: "Bengali" },
-  { code: "mr-IN", label: "Marathi" },
+type Speaker = "caller" | "agent";
+const languages = [
+  ["en-IN", "English (India)"], ["en-US", "English (US)"], ["hi-IN", "Hindi"],
+  ["mr-IN", "Marathi"], ["ta-IN", "Tamil"], ["te-IN", "Telugu"], ["bn-IN", "Bengali"],
+  ["kn-IN", "Kannada"], ["gu-IN", "Gujarati"], ["ml-IN", "Malayalam"], ["pa-IN", "Punjabi"], ["ur-IN", "Urdu"],
 ];
+const claimTypes: ClaimType[] = ["auto", "home", "health", "life", "commercial", "liability"];
 
 export default function AudioUploadPanel() {
-  const { dispatch } = useApp();
-  const { analyzeAudioFile, submitUtterance } = useCallSimulator();
-  const recorderRef = useRef<MicWavRecorder | null>(null);
-  const transcriberRef = useRef<LiveSpeechTranscriber | null>(null);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const spokenChunksRef = useRef<string[]>([]);
-
-  const [isRecording, setIsRecording] = useState(false);
-  const [micLevel, setMicLevel] = useState(0);
-  const [busy, setBusy] = useState(false);
-  const [consentGranted, setConsentGranted] = useState(true);
+  const { state, dispatch } = useApp();
+  const { analyzeAudioFile, submitUtterance, ensureActiveCall, updateLiveAudio } = useCallSimulator();
+  const backend = isMLBackendConfigured();
+  const browserSpeech = isSpeechRecognitionSupported();
+  const [speaker, setSpeaker] = useState<Speaker>("caller");
+  const speakerRef = useRef<Speaker>("caller");
+  const [language, setLanguage] = useState(backend ? "auto" : "en-IN");
+  const languageRef = useRef(language);
   const [claimType, setClaimType] = useState<ClaimType>("auto");
-  const [sttLang, setSttLang] = useState("en-IN");
-  const [transcriptHint, setTranscriptHint] = useState("");
-  const [lastResult, setLastResult] = useState<MLSegmentResponse | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [consent, setConsent] = useState(false);
+  const [recording, setRecording] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [level, setLevel] = useState(0);
+  const [error, setError] = useState("");
+  const [url, setUrl] = useState("");
+  const recorder = useRef<MicWavRecorder | null>(null);
+  const speech = useRef<LiveSpeechTranscriber | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const queue = useRef<Promise<unknown>>(Promise.resolve());
+  const mounted = useRef(true);
+  const switching = useRef(false);
+  const previousCall = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      void speech.current?.stop();
+      if (recorder.current) void recorder.current.stop().catch(() => {});
+      dispatch({ type: "SET_RECORDING", payload: false });
+    };
+  }, [dispatch]);
+  useEffect(() => () => { if (url) URL.revokeObjectURL(url); }, [url]);
+  useEffect(() => {
+    const id = state.activeCall.call?.id;
+    if (previousCall.current && !id) setConsent(false);
+    previousCall.current = id;
+  }, [state.activeCall.call?.id]);
 
-  const mlConfigured = isMLBackendConfigured();
-  const speechSupported = typeof window !== "undefined" && isSpeechRecognitionSupported();
-
-  const toggleRecording = async () => {
-    setError(null);
-    if (!consentGranted) {
-      setError("Please confirm caller DPDP consent before starting the microphone.");
-      return;
-    }
-
-    if (!isRecording) {
-      spokenChunksRef.current = [];
-      try {
-        const rec = new MicWavRecorder();
-        await rec.start(level => setMicLevel(level));
-        recorderRef.current = rec;
-        setIsRecording(true);
-
-        // Start real-time Web Speech API live transcription in parallel when supported.
-        if (speechSupported) {
-          const stt = new LiveSpeechTranscriber();
-          stt.start({
-            lang: sttLang,
-            onInterim: text => dispatch({ type: "SET_INTERIM_TRANSCRIPT", payload: text }),
-            onFinal: text => {
-              spokenChunksRef.current.push(text);
-              dispatch({ type: "SET_INTERIM_TRANSCRIPT", payload: "" });
-              void submitUtterance(text, "caller", claimType);
-            },
-            onError: msg => setError(msg),
+  const enqueue = (work: () => Promise<unknown>) => {
+    queue.current = queue.current.then(work).catch(err => {
+      if (mounted.current) setError(err instanceof Error ? err.message : "Transcription failed. Please try again.");
+    });
+  };
+  const startBrowserSpeech = (lang = languageRef.current) => {
+    if (!browserSpeech || backend) return;
+    const stt = new LiveSpeechTranscriber();
+    stt.start({
+      lang,
+      onInterim: text => dispatch({ type: "SET_INTERIM_TRANSCRIPT", payload: text ? speakerRef.current + ": " + text : "" }),
+      onFinal: text => {
+        const who = speakerRef.current;
+        dispatch({ type: "SET_INTERIM_TRANSCRIPT", payload: "" });
+        enqueue(() => submitUtterance(text, who, claimType));
+      },
+      onError: message => { if (mounted.current) setError(message); },
+    });
+    speech.current = stt;
+  };
+  const changeLanguage = async (next: string) => {
+    if (switching.current || next === languageRef.current) return;
+    switching.current = true;
+    try {
+      if (recording) {
+        await speech.current?.stop();
+        recorder.current?.flushSegment();
+      }
+      languageRef.current = next;
+      setLanguage(next);
+      if (recording) startBrowserSpeech(next);
+    } finally { switching.current = false; }
+  };
+  const changeSpeaker = async (next: Speaker) => {
+    if (next === speakerRef.current || switching.current) return;
+    switching.current = true;
+    try {
+      if (recording) {
+        await speech.current?.stop();
+        recorder.current?.flushSegment();
+      }
+      speakerRef.current = next;
+      setSpeaker(next);
+      if (recording) startBrowserSpeech();
+    } finally { switching.current = false; }
+  };
+  const start = async () => {
+    if (!consent) return;
+    setBusy(true); setError(""); setUrl(""); queue.current = Promise.resolve();
+    try {
+      const rec = new MicWavRecorder();
+      await rec.start(setLevel, (samples, rate) => {
+        if (!backend) return;
+        const who = speakerRef.current;
+        const blob = encodeMonoPcmWav(samples, rate);
+        const file = new File([blob], "speech.wav", { type: "audio/wav" });
+        enqueue(async () => {
+          const result = await analyzeAudioFile(file, {
+            consentGranted: true, speaker: who, claimType,
+            languageHint: languageRef.current === "auto" ? undefined : languageRef.current.split("-")[0],
+            rawSamples: samples, rawSampleRate: rate,
           });
-          transcriberRef.current = stt;
-        }
-      } catch (err) {
-        setMicLevel(0);
-        setError(
-          err instanceof Error
-            ? err.message
-            : "Microphone access denied. Check browser permissions and try again."
-        );
-      }
-      return;
-    }
-
-    setIsRecording(false);
-    setMicLevel(0);
-    transcriberRef.current?.stop();
-    transcriberRef.current = null;
-    dispatch({ type: "SET_INTERIM_TRANSCRIPT", payload: "" });
-
-    setBusy(true);
-    try {
-      const recorded = await recorderRef.current?.stop();
-      recorderRef.current = null;
-      if (recorded) {
-        const combinedTranscript = [transcriptHint.trim(), ...spokenChunksRef.current].filter(Boolean).join(" ");
-        const res = await analyzeAudioFile(recorded.file, {
-          transcriptHint: combinedTranscript,
-          claimType,
-          consentGranted,
-          rawSamples: recorded.samples,
-          rawSampleRate: recorded.sampleRate,
+          if (!result?.transcript_text && mounted.current) setError("No speech returned. Check the ML service and Whisper model.");
         });
-        if (res) setLastResult(res);
-      }
+      }, (samples, rate) => { updateLiveAudio(samples, rate, claimType, speakerRef.current); });
+      if (!mounted.current) { await rec.stop(); return; }
+      recorder.current = rec;
+      ensureActiveCall("Live session", claimType);
+      dispatch({ type: "SET_RECORDING", payload: true });
+      setRecording(true);
+      startBrowserSpeech();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Audio analysis failed");
-    } finally {
-      setBusy(false);
-    }
+      setError(err instanceof Error ? err.message : "Microphone access was denied.");
+    } finally { if (mounted.current) setBusy(false); }
   };
-
-  const onFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = "";
-    if (!file) return;
-    setError(null);
-    if (!consentGranted) {
-      setError("Please confirm caller DPDP consent before uploading audio.");
-      return;
-    }
+  const stop = async () => {
     setBusy(true);
     try {
-      const res = await analyzeAudioFile(file, {
-        transcriptHint: transcriptHint.trim(),
-        claimType,
-        consentGranted,
-      });
-      if (res) setLastResult(res);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to decode or analyze audio file.");
-    } finally {
-      setBusy(false);
+      await speech.current?.stop();
+      const result = await recorder.current?.stop();
+      recorder.current = null; speech.current = null;
+      if (result) setUrl(URL.createObjectURL(result.file));
+      await queue.current;
+    } catch (err) { setError(err instanceof Error ? err.message : "Could not save recording."); }
+    finally {
+      setRecording(false); setBusy(false); setLevel(0);
+      dispatch({ type: "SET_RECORDING", payload: false });
+      dispatch({ type: "SET_INTERIM_TRANSCRIPT", payload: "" });
     }
   };
-
-  return (
-    <div className="rounded-xl bg-slate-900/70 border border-slate-700/60 p-3.5 space-y-2.5">
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2 min-w-0">
-          <AudioLines className="w-4 h-4 text-cyan-400 shrink-0" />
-          <p className="text-white text-xs font-semibold truncate">Live Mic &amp; Audio</p>
-        </div>
-        <span
-          className={`text-[10px] px-2 py-0.5 rounded-full border shrink-0 ${
-            mlConfigured
-              ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
-              : "bg-cyan-500/15 text-cyan-300 border-cyan-500/30"
-          }`}
-        >
-          {mlConfigured ? "ML API + Live Mic" : "Browser DSP + STT"}
-        </span>
+  const upload = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0]; event.target.value = "";
+    if (!file || !consent) return;
+    setBusy(true); setError("");
+    try {
+      const result = await analyzeAudioFile(file, { consentGranted: true, speaker, claimType,
+        languageHint: language === "auto" ? undefined : language.split("-")[0] });
+      if (!result?.transcript_text) setError("No transcript returned. Connect the ML service for audio transcription.");
+    } catch (err) { setError(err instanceof Error ? err.message : "Unable to read audio."); }
+    finally { setBusy(false); }
+  };
+  return <section className="panel capture-panel">
+    <div className="panel-heading"><span className="icon-tile"><AudioLines size={19}/></span><div><h2>Audio input</h2><p>Capture and transcribe speech</p></div></div>
+    <div className="field-group"><span className="field-label">Current speaker</span>
+      <div className="segmented" role="group" aria-label="Current speaker">
+        {(["caller", "agent"] as const).map(s => <button key={s} type="button" aria-pressed={speaker === s}
+          disabled={busy} className={speaker === s ? "selected" : ""} onClick={() => void changeSpeaker(s)}>{s === "caller" ? "Caller" : "Agent"}</button>)}
       </div>
-
-      <div className="grid grid-cols-2 gap-2">
-        <select
-          value={claimType}
-          onChange={e => setClaimType(e.target.value as ClaimType)}
-          className="px-2 py-1.5 rounded-lg bg-slate-950/70 border border-slate-700/70 text-[11px] text-slate-200 focus:outline-none focus:border-cyan-500/60"
-        >
-          {CLAIM_OPTIONS.map(t => (
-            <option key={t} value={t}>
-              {t.charAt(0).toUpperCase() + t.slice(1)} claim
-            </option>
-          ))}
-        </select>
-
-        <div className="relative">
-          <Languages className="w-3 h-3 text-slate-500 absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
-          <select
-            value={sttLang}
-            onChange={e => setSttLang(e.target.value)}
-            className="w-full pl-6 pr-2 py-1.5 rounded-lg bg-slate-950/70 border border-slate-700/70 text-[11px] text-slate-200 focus:outline-none focus:border-cyan-500/60"
-          >
-            {LANG_OPTIONS.map(l => (
-              <option key={l.code} value={l.code}>
-                {l.label}
-              </option>
-            ))}
-          </select>
-        </div>
-      </div>
-
-      <input
-        type="text"
-        value={transcriptHint}
-        onChange={e => setTranscriptHint(e.target.value)}
-        placeholder="Optional transcript note for uploaded audio..."
-        className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950/70 border border-slate-700/70 text-[11px] text-slate-200 placeholder:text-slate-600 focus:outline-none focus:border-cyan-500/60"
-      />
-
-      <label className="flex items-center gap-1.5 text-[11px] text-slate-400 cursor-pointer select-none">
-        <input
-          type="checkbox"
-          checked={consentGranted}
-          onChange={e => setConsentGranted(e.target.checked)}
-          className="rounded border-slate-600 bg-slate-950 text-emerald-500"
-        />
-        <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-        <span className="truncate">DPDP consent confirmed (human review only)</span>
-      </label>
-
-      {isRecording && (
-        <div className="space-y-1">
-          <div className="flex items-center justify-between text-[10px] text-red-300">
-            <span className="flex items-center gap-1.5">
-              <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse" />
-              {speechSupported ? "Listening & transcribing live..." : "Recording audio..."}
-            </span>
-            <span>{Math.round(micLevel * 100)}%</span>
-          </div>
-          <div className="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden">
-            <div
-              className="h-full bg-gradient-to-r from-cyan-400 via-emerald-400 to-amber-400 transition-all duration-75"
-              style={{ width: `${Math.max(4, Math.round(micLevel * 100))}%` }}
-            />
-          </div>
-        </div>
-      )}
-
-      <div className="flex items-center gap-2">
-        <button
-          type="button"
-          onClick={toggleRecording}
-          disabled={busy}
-          className={`flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold transition-colors disabled:opacity-50 ${
-            isRecording
-              ? "bg-red-600 hover:bg-red-500 text-white"
-              : "bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 text-white"
-          }`}
-        >
-          {isRecording ? <Square className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
-          <span>{isRecording ? "Stop & Score" : "Record Mic"}</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => fileInputRef.current?.click()}
-          disabled={busy || isRecording}
-          className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700/70 text-slate-100 text-xs font-medium transition-colors disabled:opacity-50"
-        >
-          <Upload className="w-3.5 h-3.5" />
-          <span>{busy ? "Analyzing..." : "Upload Audio"}</span>
-        </button>
-
-        <input
-          ref={fileInputRef}
-          type="file"
-          accept="audio/*,.wav,.mp3,.m4a,.webm,.ogg"
-          className="hidden"
-          onChange={onFileSelected}
-        />
-      </div>
-
-      {!speechSupported && (
-        <p className="text-[10px] text-amber-300/80">
-          Live speech-to-text requires Chrome/Edge. Acoustic voice scoring still works everywhere.
-        </p>
-      )}
-
-      {error && (
-        <div className="flex items-start gap-1.5 text-[11px] text-red-300 bg-red-500/10 border border-red-500/25 rounded-lg p-2">
-          <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-          <span>{error}</span>
-        </div>
-      )}
-
-      {lastResult?.acoustic && (
-        <div className="grid grid-cols-3 gap-1.5 pt-0.5 text-center">
-          <div className="rounded-lg bg-slate-950/70 p-1.5 border border-slate-800">
-            <p className="text-[10px] text-slate-500">Shakiness</p>
-            <p className="text-xs font-bold text-amber-300">{lastResult.acoustic.shakiness_score}</p>
-          </div>
-          <div className="rounded-lg bg-slate-950/70 p-1.5 border border-slate-800">
-            <p className="text-[10px] text-slate-500">Tone Δ</p>
-            <p className="text-xs font-bold text-cyan-300">{lastResult.acoustic.tone_change_delta}</p>
-          </div>
-          <div className="rounded-lg bg-slate-950/70 p-1.5 border border-slate-800">
-            <p className="text-[10px] text-slate-500">SNR</p>
-            <p className="text-xs font-bold text-slate-200">{lastResult.acoustic.snr_db.toFixed(0)} dB</p>
-          </div>
-        </div>
-      )}
+      <p className="field-help">Switch when the speaker changes. Labels are selected manually.</p>
     </div>
-  );
+    <div className="field-group"><label className="field-label" htmlFor="audio-language">Speech language</label>
+      <select id="audio-language" className="control" value={language} disabled={busy} onChange={e => void changeLanguage(e.target.value)}>
+        {backend && <option value="auto">Auto-detect language</option>}
+        {languages.map(([code, label]) => <option key={code} value={code}>{label}</option>)}
+      </select>
+    </div>
+    <div className="field-group"><label className="field-label" htmlFor="claim-type">Claim type</label>
+      <select id="claim-type" className="control" value={claimType} disabled={recording || busy} onChange={e => setClaimType(e.target.value as ClaimType)}>
+        {claimTypes.map(t => <option key={t} value={t}>{t[0].toUpperCase() + t.slice(1)}</option>)}
+      </select>
+    </div>
+    <label className="consent-check"><input type="checkbox" checked={consent} disabled={recording || busy} onChange={e => setConsent(e.target.checked)}/> <span>I have permission to record and transcribe.</span></label>
+    {recording && <div className="record-meter" aria-label="Microphone level"><span style={{width: Math.max(3, Math.min(100, level * 100)) + "%"}}/></div>}
+    <button className={"primary-action " + (recording ? "stop-action" : "")} disabled={busy || !consent}
+      onClick={() => void (recording ? stop() : start())}>{recording ? <Square size={16}/> : <Mic size={17}/>}
+      {busy ? "Working…" : recording ? "Stop recording" : "Start microphone"}</button>
+    <button className="secondary-action" disabled={recording || busy || !consent || !backend} onClick={() => fileInput.current?.click()}><Upload size={16}/> Upload audio</button>
+    <input ref={fileInput} type="file" accept="audio/*" hidden onChange={upload}/>
+    {url && <a className="text-action" href={url} download="cypher-recording.wav"><Download size={15}/> Download recording</a>}
+    <p className="field-help">{backend ? "Whisper transcribes speech at pauses. Auto-detect works best with one language per turn." :
+      browserSpeech ? "Browser speech recognition uses the selected language and may send audio to the browser provider." :
+      "Speech recognition is unavailable. Connect the ML API to transcribe audio."}</p>
+    {error && <p role="alert" className="inline-error"><AlertCircle size={15}/>{error}</p>}
+  </section>;
 }

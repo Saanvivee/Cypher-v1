@@ -293,8 +293,15 @@ export class MicWavRecorder {
   private processor: ScriptProcessorNode | null = null;
   private chunks: Float32Array[] = [];
   private sampleRate = 16000;
+  private flushPending: (() => void) | null = null;
 
-  async start(onLevel?: (level01: number) => void): Promise<void> {
+  flushSegment() { this.flushPending?.(); }
+
+  async start(
+    onLevel?: (level01: number) => void,
+    onSegment?: (samples: Float32Array, sampleRate: number) => void,
+    onWindow?: (samples: Float32Array, sampleRate: number) => void
+  ): Promise<void> {
     if (!navigator.mediaDevices?.getUserMedia) {
       throw new Error("Microphone recording is not supported in this browser.");
     }
@@ -307,18 +314,58 @@ export class MicWavRecorder {
       },
     });
     const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    this.ctx = new AudioCtx();
+    try {
+      this.ctx = new AudioCtx();
     if (this.ctx.state === "suspended") await this.ctx.resume();
     this.sampleRate = this.ctx.sampleRate;
     this.source = this.ctx.createMediaStreamSource(this.stream);
     this.processor = this.ctx.createScriptProcessor(4096, 1, 1);
+    let segmentChunks: Float32Array[] = [];
+    let segmentLength = 0;
+    let quietLength = 0;
+    let hasSpeech = false;
+    let noiseFloor = 0.0015;
+    let windowChunks: Float32Array[] = [];
+    let windowLength = 0;
+    const combine = (parts: Float32Array[], length: number) => {
+      const result = new Float32Array(length);
+      let offset = 0;
+      for (const part of parts) { result.set(part, offset); offset += part.length; }
+      return result;
+    };
+    this.flushPending = () => {
+      if (hasSpeech && segmentLength >= this.sampleRate * 0.35) {
+        onSegment?.(combine(segmentChunks, segmentLength), this.sampleRate);
+      }
+      segmentChunks = []; segmentLength = 0; quietLength = 0; hasSpeech = false;
+    };
     this.processor.onaudioprocess = ev => {
       const ch = ev.inputBuffer.getChannelData(0);
-      this.chunks.push(new Float32Array(ch));
+      const copy = new Float32Array(ch);
+      this.chunks.push(copy);
+      let sumSq = 0;
+      for (let i = 0; i < ch.length; i++) sumSq += ch[i] * ch[i];
+      const rms = Math.sqrt(sumSq / ch.length);
+      if (onSegment) {
+        const voiced = rms > Math.max(0.004, noiseFloor * 2.6);
+        if (!hasSpeech && !voiced) noiseFloor = 0.96 * noiseFloor + 0.04 * Math.min(rms, 0.015);
+        segmentChunks.push(copy);
+        segmentLength += copy.length;
+        if (voiced) { hasSpeech = true; quietLength = 0; } else quietLength += copy.length;
+        if (!hasSpeech && segmentLength > this.sampleRate * 0.4) {
+          const first = segmentChunks.shift();
+          segmentLength -= first?.length ?? 0;
+        }
+        if ((hasSpeech && segmentLength >= this.sampleRate * 1.5 && quietLength >= this.sampleRate * 0.7) || segmentLength >= this.sampleRate * 12) this.flushPending?.();
+      }
+      if (onWindow) {
+        windowChunks.push(copy); windowLength += copy.length;
+        if (windowLength >= this.sampleRate * 3) {
+          onWindow(combine(windowChunks, windowLength), this.sampleRate);
+          windowChunks = []; windowLength = 0;
+        }
+      }
       if (onLevel) {
-        let sumSq = 0;
-        for (let i = 0; i < ch.length; i++) sumSq += ch[i] * ch[i];
-        const rms = Math.sqrt(sumSq / ch.length);
         onLevel(Math.min(1, rms * 4.5));
       }
     };
@@ -327,10 +374,19 @@ export class MicWavRecorder {
     const mute = this.ctx.createGain();
     mute.gain.value = 0;
     this.processor.connect(mute);
-    mute.connect(this.ctx.destination);
+      mute.connect(this.ctx.destination);
+    } catch (error) {
+      this.stream?.getTracks().forEach(track => track.stop());
+      await this.ctx?.close().catch(() => {});
+      this.stream = null;
+      this.ctx = null;
+      throw error;
+    }
   }
 
   async stop(): Promise<{ file: File; samples: Float32Array; sampleRate: number }> {
+    this.flushSegment();
+    this.flushPending = null;
     this.processor?.disconnect();
     this.source?.disconnect();
     this.stream?.getTracks().forEach(t => t.stop());
@@ -413,7 +469,8 @@ export class LiveSpeechTranscriber {
 
     rec.onerror = ev => {
       if (ev.error === "no-speech" || ev.error === "aborted") return;
-      params.onError?.(`Speech recognition error: ${ev.error}`);
+      if (["not-allowed", "service-not-allowed", "audio-capture", "network"].includes(ev.error)) this.active = false;
+      params.onError?.(`Speech recognition error: ${ev.error}. Check microphone permissions or try the ML API.`);
     };
 
     rec.onend = () => {
@@ -431,17 +488,22 @@ export class LiveSpeechTranscriber {
       rec.start();
       return true;
     } catch {
+      this.active = false;
+      params.onError?.("Could not start browser speech recognition.");
       return false;
     }
   }
 
-  stop() {
+  async stop(): Promise<void> {
     this.active = false;
-    try {
-      this.recognition?.stop();
-    } catch {
-      /* ignore */
-    }
+    const rec = this.recognition;
     this.recognition = null;
+    if (!rec) return;
+    await new Promise<void>(resolve => {
+      const timeout = window.setTimeout(resolve, 1200);
+      rec.onend = () => { window.clearTimeout(timeout); resolve(); };
+      try { rec.stop(); }
+      catch { window.clearTimeout(timeout); resolve(); }
+    });
   }
 }

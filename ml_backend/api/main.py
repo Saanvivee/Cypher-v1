@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import os
+import threading
 from typing import List, Optional
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
+from starlette.responses import JSONResponse
+from ml_backend.api.auth import AUTH_REQUIRED, authenticate
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
@@ -24,6 +27,42 @@ app = FastAPI(
         "Human review only — no automated fraud decisions."
     ),
 )
+
+
+
+_owners = {}
+_owners_lock = threading.Lock()
+
+
+@app.middleware("http")
+async def authenticate_api(request: Request, call_next):
+    if AUTH_REQUIRED and request.url.path != "/health" and request.method != "OPTIONS":
+        try:
+            profile = await authenticate(request)
+            request.state.profile = profile
+            path = request.url.path
+            if path.startswith(("/api/v1/audit", "/api/v1/privacy", "/api/v1/triage", "/api/v1/metrics")) and profile["role"] not in ("supervisor", "admin"):
+                raise HTTPException(403, "Supervisor access required.")
+            if path.startswith("/api/v1/claims/agent/") and path.rsplit("/", 1)[-1] != profile["id"] and profile["role"] not in ("supervisor", "admin"):
+                raise HTTPException(403, "Cannot access another agent's claims.")
+        except HTTPException as exc:
+            return JSONResponse({"detail": exc.detail}, status_code=exc.status_code)
+    return await call_next(request)
+
+
+def authorize_call(request: Request, call_id: str, agent_id: str, create: bool = False):
+    if not AUTH_REQUIRED:
+        return
+    profile = request.state.profile
+    if agent_id != profile["id"]:
+        raise HTTPException(403, "Agent identity does not match the signed-in user.")
+    with _owners_lock:
+        owner = _owners.get(call_id)
+        if owner is None and create:
+            _owners[call_id] = profile["id"]
+        elif owner != profile["id"]:
+            raise HTTPException(403, "Call does not belong to this agent.")
+
 
 app.add_middleware(
     CORSMiddleware,
@@ -72,6 +111,7 @@ class AnswerQuestionRequest(BaseModel):
     call_id: str
     question_id: str
     answer_note: str
+    agent_response: str = ""
     agent_id: str = "agent_default"
 
 
@@ -87,7 +127,8 @@ def health():
 
 
 @app.post("/api/v1/consent")
-def record_consent(req: ConsentRequest):
+def record_consent(req: ConsentRequest, request: Request):
+    authorize_call(request, req.call_id, req.recorded_by, create=req.granted)
     try:
         return pipeline.record_consent(
             call_id=req.call_id,
@@ -102,7 +143,9 @@ def record_consent(req: ConsentRequest):
 
 
 @app.delete("/api/v1/consent/{call_id}")
-def revoke_consent(call_id: str):
+def revoke_consent(call_id: str, request: Request):
+    if AUTH_REQUIRED:
+        authorize_call(request, call_id, request.state.profile["id"])
     rec = pipeline.consent.revoke_consent(call_id)
     if rec is None:
         raise HTTPException(status_code=404, detail="Consent record not found")
@@ -111,7 +154,10 @@ def revoke_consent(call_id: str):
 
 
 @app.post("/api/v1/analyze-chunk")
-def analyze_chunk(req: AnalyzeChunkRequest):
+def analyze_chunk(req: AnalyzeChunkRequest, request: Request):
+    authorize_call(request, req.call_id, req.agent_id)
+    if AUTH_REQUIRED and req.bypass_consent_for_demo:
+        raise HTTPException(403, "Consent bypass is disabled.")
     try:
         return pipeline.process_segment(
             call_id=req.call_id,
@@ -130,9 +176,11 @@ def analyze_chunk(req: AnalyzeChunkRequest):
 
 @app.post("/api/v1/analyze-audio")
 async def analyze_audio(
+    request: Request,
     audio: UploadFile = File(...),
     call_id: str = Form(...),
     transcript_hint: str = Form(""),
+    language_hint: Optional[str] = Form(None),
     speaker: str = Form("caller"),
     agent_id: str = Form("agent_default"),
     caller_id: str = Form("anonymous"),
@@ -140,6 +188,9 @@ async def analyze_audio(
     call_duration_seconds: int = Form(0),
     bypass_consent_for_demo: bool = Form(False),
 ):
+    authorize_call(request, call_id, agent_id)
+    if AUTH_REQUIRED and bypass_consent_for_demo:
+        raise HTTPException(403, "Consent bypass is disabled.")
     raw = await audio.read()
     try:
         samples, sr = decode_wav_bytes(raw)
@@ -151,6 +202,7 @@ async def analyze_audio(
             text=transcript_hint or None,
             waveform=samples,
             sample_rate=sr,
+            language_hint=language_hint,
             speaker=speaker,
             agent_id=agent_id,
             caller_id=caller_id,
@@ -163,11 +215,13 @@ async def analyze_audio(
 
 
 @app.post("/api/v1/questions/answer")
-def answer_question(req: AnswerQuestionRequest):
+def answer_question(req: AnswerQuestionRequest, request: Request):
+    authorize_call(request, req.call_id, req.agent_id)
     updated = pipeline.record_question_answer(
         call_id=req.call_id,
         question_id=req.question_id,
         answer_note=req.answer_note,
+        agent_response=req.agent_response,
         agent_id=req.agent_id,
     )
     if updated is None:
@@ -209,6 +263,9 @@ def get_metrics():
 
 @app.websocket("/ws/live-call/{call_id}")
 async def live_call_ws(websocket: WebSocket, call_id: str):
+    if AUTH_REQUIRED:
+        await websocket.close(code=1008)
+        return
     await websocket.accept()
     try:
         while True:

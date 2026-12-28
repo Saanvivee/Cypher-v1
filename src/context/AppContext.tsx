@@ -1,10 +1,10 @@
-import { createContext, useContext, useReducer, useCallback } from "react";
+import { createContext, useContext, useReducer, useCallback, useEffect } from "react";
 import type { ReactNode } from "react";
 import type {
   Call, Transcript, StressMetric, SuggestedQuestion, QueueItem,
   NLPResult, StressResult, ScoringResult, AnalyticsSnapshot, Page,
 } from "../types";
-import { generateAnalyticsData } from "../lib/mockData";
+import { useAuth } from "./AuthContext";
 import type { AgentClaimRecord } from "../lib/mlApi";
 
 interface ActiveCallState {
@@ -26,20 +26,25 @@ interface AppState {
   activeCall: ActiveCallState;
   allCalls: Call[];
   agentClaims: AgentClaimRecord[];
+  workspaceOwner: string | null;
   queueItems: QueueItem[];
   analytics: AnalyticsSnapshot;
   darkMode: boolean;
   sidebarOpen: boolean;
+  isRecording: boolean;
   notification: { message: string; type: "info" | "warning" | "error" | "success" } | null;
 }
 
 type AppAction =
+  | { type: "HYDRATE_WORKSPACE"; payload: { owner: string | null; claims: AgentClaimRecord[] } }
+  | { type: "SET_RECORDING"; payload: boolean }
   | { type: "SET_PAGE"; payload: Page }
   | { type: "SET_ACTIVE_CALL"; payload: Call | null }
   | { type: "ADD_TRANSCRIPT"; payload: Transcript }
   | { type: "ADD_STRESS_METRIC"; payload: StressMetric }
+  | { type: "MERGE_QUESTIONS"; payload: SuggestedQuestion[] }
   | { type: "SET_QUESTIONS"; payload: SuggestedQuestion[] }
-  | { type: "MARK_QUESTION_ANSWERED"; payload: string | { id: string; answer_note?: string } }
+  | { type: "MARK_QUESTION_ANSWERED"; payload: string | { id: string; answer_note?: string; agent_response?: string } }
   | { type: "SET_NLP_RESULT"; payload: NLPResult }
   | { type: "SET_STRESS_RESULT"; payload: StressResult }
   | { type: "SET_SCORING_RESULT"; payload: ScoringResult }
@@ -75,15 +80,26 @@ const initialState: AppState = {
   activeCall: initialActiveCall,
   allCalls: [],
   agentClaims: [],
+  workspaceOwner: null,
   queueItems: [],
-  analytics: generateAnalyticsData() as AnalyticsSnapshot,
-  darkMode: true,
+  analytics: {
+    total_calls: 0, active_calls: 0, avg_stress: 0, avg_duration: 0,
+    resolution_rate: 0, escalation_rate: 0, calls_by_hour: [],
+    stress_trend: [], calls_by_type: [], sentiment_breakdown: [],
+  },
+  darkMode: false,
   sidebarOpen: true,
+  isRecording: false,
   notification: null,
 };
 
 function appReducer(state: AppState, action: AppAction): AppState {
   switch (action.type) {
+    case "HYDRATE_WORKSPACE":
+      return { ...state, workspaceOwner: action.payload.owner, agentClaims: action.payload.claims,
+        activeCall: initialActiveCall, isRecording: false };
+    case "SET_RECORDING":
+      return { ...state, isRecording: action.payload };
     case "SET_PAGE":
       return { ...state, page: action.payload };
 
@@ -114,6 +130,15 @@ function appReducer(state: AppState, action: AppAction): AppState {
         },
       };
 
+    case "MERGE_QUESTIONS": {
+      const merged = [...state.activeCall.questions];
+      for (const incoming of action.payload) {
+        const index = merged.findIndex(q => q.question.trim().toLowerCase() === incoming.question.trim().toLowerCase());
+        if (index < 0) merged.push(incoming);
+        else merged[index] = { ...incoming, id: merged[index].id, is_answered: merged[index].is_answered, answer_note: merged[index].answer_note, agent_response: merged[index].agent_response };
+      }
+      return { ...state, activeCall: { ...state.activeCall, questions: merged.sort((a, b) => b.priority - a.priority) } };
+    }
     case "SET_QUESTIONS":
       return {
         ...state,
@@ -123,10 +148,11 @@ function appReducer(state: AppState, action: AppAction): AppState {
     case "MARK_QUESTION_ANSWERED": {
       const targetId = typeof action.payload === "string" ? action.payload : action.payload.id;
       const note = typeof action.payload === "string" ? undefined : action.payload.answer_note;
+      const response = typeof action.payload === "string" ? undefined : action.payload.agent_response;
       const activeCallId = state.activeCall.call?.id;
       const updatedQuestions = state.activeCall.questions.map(q =>
         q.id === targetId
-          ? { ...q, is_answered: true, ...(note !== undefined ? { answer_note: note } : {}) }
+          ? { ...q, is_answered: true, ...(note !== undefined ? { answer_note: note } : {}), ...(response !== undefined ? { agent_response: response } : {}) }
           : q
       );
       const updatedClaims = activeCallId
@@ -140,6 +166,7 @@ function appReducer(state: AppState, action: AppAction): AppState {
                     category: q.category,
                     is_answered: q.is_answered,
                     answer_note: q.answer_note ?? "",
+                    agent_response: q.agent_response ?? "",
                     policy_source: q.policy_source ?? null,
                   })),
                 }
@@ -216,7 +243,13 @@ function appReducer(state: AppState, action: AppAction): AppState {
       return {
         ...state,
         agentClaims: exists
-          ? state.agentClaims.map(c => (c.call_id === action.payload.call_id ? action.payload : c))
+          ? state.agentClaims.map(c => (c.call_id === action.payload.call_id ? {
+              ...action.payload,
+              qa_notes: [...action.payload.qa_notes.map(n => {
+                const saved = c.qa_notes.find(old => old.question === n.question && old.is_answered);
+                return saved ? { ...n, is_answered: true, answer_note: saved.answer_note, agent_response: saved.agent_response } : n;
+              }), ...c.qa_notes.filter(old => old.is_answered && !action.payload.qa_notes.some(n => n.question === old.question))]
+            } : c))
           : [action.payload, ...state.agentClaims],
       };
     }
@@ -254,6 +287,22 @@ const AppContext = createContext<AppContextValue | null>(null);
 
 export function AppProvider({ children }: { children: ReactNode }) {
   const [state, dispatch] = useReducer(appReducer, initialState);
+  const { agent } = useAuth();
+  const owner = agent?.id ?? null;
+  useEffect(() => {
+    let claims: AgentClaimRecord[] = [];
+    if (owner) {
+      try { claims = JSON.parse(sessionStorage.getItem(`cypher_claims_${owner}`) ?? "[]"); }
+      catch { /* Start with an empty workspace. */ }
+    }
+    dispatch({ type: "HYDRATE_WORKSPACE", payload: { owner, claims: Array.isArray(claims) ? claims : [] } });
+  }, [owner]);
+  useEffect(() => {
+    if (owner && state.workspaceOwner === owner) {
+      try { sessionStorage.setItem(`cypher_claims_${owner}`, JSON.stringify(state.agentClaims)); }
+      catch { /* Browser storage may be full or disabled. */ }
+    }
+  }, [owner, state.workspaceOwner, state.agentClaims]);
 
   const notify = useCallback((
     message: string,

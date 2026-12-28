@@ -89,6 +89,7 @@ export interface SuggestedQuestion {
   reason: string;
   is_answered: boolean;
   answer_note?: string;
+  agent_response?: string;
   policy_source?: string;
   created_at: string;
 }

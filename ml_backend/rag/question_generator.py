@@ -22,6 +22,7 @@ class GeneratedQuestionRecord:
     policy_source: Optional[str] = None
     is_answered: bool = False
     answer_note: str = ""
+    agent_response: str = ""
     answered_at: Optional[str] = None
     created_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
 
@@ -163,13 +164,14 @@ class RAGQuestionGenerator:
             ordered = sorted(existing, key=lambda q: (q.is_answered, -q.priority))[:max_questions]
         return ordered, policies
 
-    def record_answer(self, call_id: str, question_id: str, answer_note: str) -> Optional[GeneratedQuestionRecord]:
+    def record_answer(self, call_id: str, question_id: str, answer_note: str, agent_response: str = "") -> Optional[GeneratedQuestionRecord]:
         with self._lock:
             items = self._call_questions.get(call_id, [])
             for q in items:
                 if q.id == question_id:
                     q.is_answered = True
                     q.answer_note = answer_note.strip()
+                    q.agent_response = agent_response.strip()
                     q.answered_at = datetime.now(timezone.utc).isoformat()
                     return q
         return None

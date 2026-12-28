@@ -3,6 +3,8 @@
  * Set VITE_ML_API_URL=http://localhost:8000 in .env (defaults to configured env var).
  */
 
+import { supabase } from "./supabase";
+
 const ML_API_URL = (import.meta.env.VITE_ML_API_URL as string | undefined)?.replace(/\/+$/, "");
 
 export function getMLApiUrl(): string | undefined {
@@ -19,6 +21,7 @@ export interface AgentClaimNote {
   category: string;
   is_answered: boolean;
   answer_note: string;
+  agent_response?: string;
   policy_source?: string | null;
 }
 
@@ -41,6 +44,7 @@ export interface AgentClaimRecord {
 
 export interface MLSegmentResponse {
   call_id: string;
+  transcript_text?: string;
   latency_ms: number;
   meets_latency_slo: boolean;
   stt?: {
@@ -115,6 +119,7 @@ export interface MLSegmentResponse {
     policy_source?: string | null;
     is_answered: boolean;
     answer_note: string;
+    agent_response?: string;
   }>;
   policies: Array<{
     chunk_id: string;
@@ -131,15 +136,11 @@ async function mlFetch<T>(path: string, init?: RequestInit): Promise<T> {
   if (!ML_API_URL) {
     throw new Error("VITE_ML_API_URL is not configured");
   }
-  const res = await fetch(`${ML_API_URL}${path}`, {
-    ...init,
-    headers: init?.body instanceof FormData
-      ? init.headers
-      : {
-          "Content-Type": "application/json",
-          ...(init?.headers ?? {}),
-        },
-  });
+  const session = supabase ? (await supabase.auth.getSession()).data.session : null;
+  const headers = new Headers(init?.headers);
+  if (!(init?.body instanceof FormData)) headers.set("Content-Type", "application/json");
+  if (session?.access_token) headers.set("Authorization", `Bearer ${session.access_token}`);
+  const res = await fetch(`${ML_API_URL}${path}`, { ...init, headers });
   if (!res.ok) {
     throw new Error(`ML API ${path} failed (${res.status}): ${await res.text()}`);
   }
@@ -179,6 +180,7 @@ export async function analyzeCallAudio(payload: {
   audio: File | Blob;
   call_id: string;
   transcript_hint?: string;
+  language_hint?: string;
   speaker?: "agent" | "caller";
   agent_id?: string;
   caller_id?: string;
@@ -190,6 +192,7 @@ export async function analyzeCallAudio(payload: {
   form.append("audio", payload.audio, payload.audio instanceof File ? payload.audio.name : "recording.wav");
   form.append("call_id", payload.call_id);
   form.append("transcript_hint", payload.transcript_hint ?? "");
+  if (payload.language_hint) form.append("language_hint", payload.language_hint);
   form.append("speaker", payload.speaker ?? "caller");
   form.append("agent_id", payload.agent_id ?? "agent_default");
   form.append("caller_id", payload.caller_id ?? "anonymous");
@@ -206,6 +209,7 @@ export async function saveQuestionAnswer(payload: {
   call_id: string;
   question_id: string;
   answer_note: string;
+  agent_response?: string;
   agent_id?: string;
 }) {
   return mlFetch("/api/v1/questions/answer", {
@@ -218,4 +222,16 @@ export async function fetchAgentClaims(agentId: string) {
   return mlFetch<{ agent_id: string; claims: AgentClaimRecord[] }>(
     `/api/v1/claims/agent/${encodeURIComponent(agentId)}`
   );
+}
+
+export interface ReviewQueueItem {
+  call_id: string;
+  claim_type: string;
+  urgency_level: "critical" | "high" | "medium" | "low";
+  priority_score: number;
+  updated_at: string;
+}
+
+export async function fetchReviewQueue() {
+  return mlFetch<{ queue: ReviewQueueItem[] }>("/api/v1/triage/queue?limit=100");
 }

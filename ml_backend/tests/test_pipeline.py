@@ -135,6 +135,27 @@ class TestMultilingualAndRAG(unittest.TestCase):
 
 
 class TestEndToEndPipeline(unittest.TestCase):
+    def test_agent_turn_does_not_change_caller_triage(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pipe = CypherPipeline(audit_log_path=Path(tmp) / "audit.jsonl")
+            pipe.record_consent("turns", "caller", True, ["claim_intake_assistance"], recorded_by="agent")
+            caller = pipe.process_segment(
+                "turns", text="My car was damaged.", waveform=_synth_wave(),
+                speaker="caller", agent_id="agent", caller_id="caller",
+            )
+            queue_before = pipe.triage.get_queue()
+            stress_before = pipe._last_stress["turns"]
+            agent = pipe.process_segment(
+                "turns", text="आपकी मदद कैसे करूँ?", waveform=_synth_wave(freq_hz=240),
+                speaker="agent", agent_id="agent", caller_id="caller",
+            )
+            self.assertEqual(agent["transcript_text"], "आपकी मदद कैसे करूँ?")
+            self.assertIsNone(agent["claim"])
+            self.assertEqual(agent["questions"], [])
+            self.assertEqual(pipe.triage.get_queue(), queue_before)
+            self.assertEqual(pipe._last_stress["turns"], stress_before)
+            self.assertEqual(caller["transcript_text"], "My car was damaged.")
+
     def test_full_pipeline_consent_guardrail_qa_claims_erasure(self):
         with tempfile.TemporaryDirectory() as tmp:
             pipe = CypherPipeline(audit_log_path=Path(tmp) / "audit.jsonl")

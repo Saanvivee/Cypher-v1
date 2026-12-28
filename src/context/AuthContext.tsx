@@ -17,6 +17,9 @@ interface AuthContextValue {
   user: { id: string; email: string } | null;
   agent: Agent | null;
   loading: boolean;
+  authError: string;
+  recovering: boolean;
+  updatePassword: (password: string) => Promise<{ error: string | null }>;
   authMode: "supabase" | "local";
   signIn: (email: string, password: string) => Promise<{ error: string | null }>;
   signUp: (params: {
@@ -96,11 +99,10 @@ function buildAgentProfile(params: {
   department?: string;
 }): Agent {
   const now = new Date().toISOString();
-  const fallbackName = params.email.split("@")[0].replace(/[._-]+/g, " ");
   return {
     id: params.id,
     user_id: params.userId,
-    name: params.name?.trim() || fallbackName.charAt(0).toUpperCase() + fallbackName.slice(1),
+    name: params.name?.trim() || "Agent",
     email: params.email,
     role: params.role ?? "agent",
     status: "available",
@@ -117,13 +119,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<{ id: string; email: string } | null>(null);
   const [agent, setAgent] = useState<Agent | null>(null);
   const [loading, setLoading] = useState(true);
+  const [authError, setAuthError] = useState("");
+  const [recovering, setRecovering] = useState(false);
 
   const authMode: "supabase" | "local" = isSupabaseConfigured ? "supabase" : "local";
 
   const persistSession = (u: { id: string; email: string }, a: Agent) => {
     setUser(u);
     setAgent(a);
-    sessionStorage.setItem(SESSION_KEY, JSON.stringify({ user: u, agent: a }));
+    if (!supabase) sessionStorage.setItem(SESSION_KEY, JSON.stringify({ user: u, agent: a }));
   };
 
   const clearSession = () => {
@@ -136,15 +140,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const fetchOrCreateSupabaseAgent = useCallback(
     async (userId: string, email: string, meta?: Record<string, unknown>) => {
       if (!supabase) return buildAgentProfile({ id: userId, userId, email });
-      try {
-        const { data } = await supabase
+        const { data, error: lookupError } = await supabase
           .from("agents")
           .select("*")
           .eq("user_id", userId)
           .maybeSingle();
+        if (lookupError) throw new Error("Could not load your agent profile. Check the Supabase migrations and access policies.");
         if (data) {
           const found = data as Agent;
-          setAgent(found);
           return found;
         }
         const profile = buildAgentProfile({
@@ -152,12 +155,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           userId,
           email,
           name: typeof meta?.name === "string" ? meta.name : undefined,
-          role: meta?.role === "supervisor" ? "supervisor" : "agent",
+          role: "agent",
           department: typeof meta?.department === "string" ? meta.department : undefined,
         });
-        const { data: inserted } = await supabase
+        const { data: inserted, error: insertError } = await supabase
           .from("agents")
-          .upsert(
+          .insert(
             {
               user_id: userId,
               name: profile.name,
@@ -165,74 +168,61 @@ export function AuthProvider({ children }: { children: ReactNode }) {
               role: profile.role,
               department: profile.department,
               status: "available",
-            },
-            { onConflict: "email" }
+            }
           )
           .select()
           .maybeSingle();
-        const finalAgent = (inserted as Agent) ?? profile;
-        setAgent(finalAgent);
-        return finalAgent;
-      } catch {
-        const fallback = buildAgentProfile({
-          id: userId,
-          userId,
-          email,
-          name: typeof meta?.name === "string" ? meta.name : undefined,
-          role: meta?.role === "supervisor" ? "supervisor" : "agent",
-        });
-        setAgent(fallback);
-        return fallback;
-      }
+        if (insertError || !inserted) {
+          // A concurrent auth event may have created the profile first.
+          const { data: existing } = await supabase.from("agents").select("*").eq("user_id", userId).maybeSingle();
+          if (existing) return existing as Agent;
+          throw new Error("Could not create your agent profile. Check the Supabase migrations and access policies.");
+        }
+        return inserted as Agent;
     },
     []
   );
 
   useEffect(() => {
-    const stored = sessionStorage.getItem(SESSION_KEY) ?? sessionStorage.getItem("cypher_demo_user");
-    if (stored) {
-      try {
-        const parsed = JSON.parse(stored);
-        if (parsed?.user && parsed?.agent) {
-          setUser(parsed.user);
-          setAgent(parsed.agent);
-          setLoading(false);
-          return;
-        }
-      } catch {
-        sessionStorage.removeItem(SESSION_KEY);
-      }
-    }
-
     if (!supabase) {
+      const stored = sessionStorage.getItem(SESSION_KEY);
+      if (stored) {
+        try {
+          const parsed = JSON.parse(stored);
+          if (parsed?.user && parsed?.agent) { setUser(parsed.user); setAgent(parsed.agent); }
+        } catch { sessionStorage.removeItem(SESSION_KEY); }
+      }
       setLoading(false);
       return;
     }
-
-    supabase.auth
-      .getSession()
-      .then(async ({ data }) => {
-        if (data.session?.user) {
-          const u = data.session.user;
-          setUser({ id: u.id, email: u.email ?? "" });
-          await fetchOrCreateSupabaseAgent(u.id, u.email ?? "", u.user_metadata);
-        }
-      })
-      .finally(() => setLoading(false));
-
+    let live = true;
+    let revision = 0;
+    // The callback stays synchronous so Supabase can release its auth lock.
     const { data: listener } = supabase.auth.onAuthStateChange((event, session) => {
-      if (event === "SIGNED_IN" && session?.user) {
-        const u = session.user;
-        setUser({ id: u.id, email: u.email ?? "" });
-        void fetchOrCreateSupabaseAgent(u.id, u.email ?? "", u.user_metadata);
-      } else if (event === "SIGNED_OUT") {
+      const current = ++revision;
+      if (event === "SIGNED_OUT" || !session?.user) {
         clearSession();
+        setRecovering(false);
+        setLoading(false);
+        return;
       }
+      if (event === "PASSWORD_RECOVERY") setRecovering(true);
+      const u = session.user;
+      setUser({ id: u.id, email: u.email ?? "" });
+      window.setTimeout(() => {
+        if (!live || revision !== current) return;
+        void fetchOrCreateSupabaseAgent(u.id, u.email ?? "", u.user_metadata)
+          .then(profile => { if (live && revision === current) { setAgent(profile); setAuthError(""); } })
+          .catch(error => {
+            if (live && revision === current) {
+              setAgent(null);
+              setAuthError(error instanceof Error ? error.message : "Could not load your agent profile.");
+            }
+          })
+          .finally(() => { if (live && revision === current) setLoading(false); });
+      }, 0);
     });
-
-    return () => {
-      listener.subscription.unsubscribe();
-    };
+    return () => { live = false; listener.subscription.unsubscribe(); };
   }, [fetchOrCreateSupabaseAgent]);
 
   const signIn = async (email: string, password: string) => {
@@ -316,7 +306,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         options: {
           data: {
             name: cleanName,
-            role: params.role,
+            role: "agent",
             department: params.department || (params.role === "supervisor" ? "Claims Operations" : "Claims Intake"),
           },
         },
@@ -328,7 +318,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (data.user) {
         const profile = await fetchOrCreateSupabaseAgent(data.user.id, cleanEmail, {
           name: cleanName,
-          role: params.role,
+          role: "agent",
           department: params.department,
         });
         persistSession({ id: data.user.id, email: cleanEmail }, profile);
@@ -397,14 +387,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const demoSignIn = async (role: "agent" | "supervisor") => {
+    if (supabase) throw new Error("Demo access is disabled with cloud authentication.");
     const demoAgent = role === "supervisor" ? DEMO_SUPERVISOR : DEMO_AGENT;
     const demoUser = { id: demoAgent.user_id, email: demoAgent.email };
     persistSession(demoUser, demoAgent);
   };
 
+  const updatePassword = async (password: string) => {
+    if (!supabase || !recovering) return { error: "Open the password reset link first." };
+    if (password.length < 6) return { error: "Password must be at least 6 characters." };
+    const { error } = await supabase.auth.updateUser({ password });
+    if (!error) setRecovering(false);
+    return { error: error?.message ?? null };
+  };
+
   return (
     <AuthContext.Provider
-      value={{ user, agent, loading, authMode, signIn, signUp, resetPassword, signOut, demoSignIn }}
+      value={{ user, agent, loading, authError, recovering, updatePassword, authMode, signIn, signUp, resetPassword, signOut, demoSignIn }}
     >
       {children}
     </AuthContext.Provider>

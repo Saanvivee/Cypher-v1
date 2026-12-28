@@ -1,5 +1,43 @@
 # Cypher
 
+## Setup for the current console
+
+The workspace includes a React console and a separate FastAPI service. The Vercel site must be rebuilt with the environment variables below. Changes in this checkout do not automatically deploy to Vercel or GitHub.
+
+### Cloud authentication
+
+1. Create a Supabase project. Run every SQL file in `supabase/migrations` in filename order in the SQL Editor. The role guard prevents self-assignment of supervisor privileges. Assign supervisor roles through the SQL Editor or a trusted service role.
+2. In Vercel, open the project for `https://cypher-gamma-ten.vercel.app`, then Settings → Environment Variables. Set `VITE_SUPABASE_URL` to the project URL and `VITE_SUPABASE_ANON_KEY` to its public anon or publishable key. Select Production and any Preview environments you use. Never put a service role key in a Vite variable.
+3. In Supabase, enable the email provider under Authentication → Providers. In Authentication → URL Configuration, set Site URL and add `https://cypher-gamma-ten.vercel.app` to Redirect URLs. Add preview origins separately if needed.
+4. Redeploy in Vercel so Vite reads the variables at build time. Set the project root to the directory containing `package.json`, build command to `npm run build`, and output directory to `dist`. Confirm the email when creating an account if email confirmation is enabled.
+5. Run `npm ci`, then `npm run dev` for local development. A standalone preview can explicitly set `VITE_ENABLE_LOCAL_PREVIEW=true`. Its browser-local accounts are for testing only.
+
+### Live transcription and ML
+
+For local API transcription, install Python 3.11 or 3.12 and run the following from the repository root.
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r ml_backend/requirements-stt.txt
+$env:CYPHER_STT_BACKEND = "faster_whisper"
+.\.venv\Scripts\python.exe -m uvicorn ml_backend.api.main:app --host 127.0.0.1 --port 8000
+```
+
+The first Whisper startup downloads model weights. Set `VITE_ML_API_URL=http://localhost:8000` in a frontend `.env.local` for local development and restart Vite. Browser speech recognition runs live where supported. If it is unavailable or fails, the console submits short audio segments to the configured API. Without a working speech recognizer or Whisper model, audio can still be scored locally and transcripts can be entered manually. The lightweight requirements alone do not install Whisper. Check `/health` for the active backend.
+
+For a hosted deployment, deploy the API behind HTTPS and set `VITE_ML_API_URL` to its public URL before building. On the API server set `CYPHER_REQUIRE_AUTH=true`, `CYPHER_SUPABASE_URL`, `CYPHER_SUPABASE_ANON_KEY`, and `CYPHER_CORS_ORIGINS` to the exact frontend origin. The API validates Supabase sessions and restricts call and claim access to the owning agent. Local unauthenticated API mode is for development only. Authenticated mode disables the unauthenticated WebSocket endpoint. The API holds call ownership and claims in memory, so use one worker until a shared persistent store is integrated.
+
+### Using the console
+
+Obtain the caller's consent, check the consent box and select **Start microphone**. The browser asks for microphone permission. Select Caller or Agent when the speaker changes. Transcripts appear after speech pauses, with caller voice estimates and suggested questions. Stop to download the WAV. The microphone captures the selected local input device. A telephony or meeting integration is needed to capture remote call audio directly.
+
+Agents can record caller answers and their own responses against each question. Policy references use the bundled demonstration handbook. Confirm actual policy terms before responding. Voice scores are heuristic estimates affected by noise, microphones and language. Use them for human review only. Recordings remain in browser memory until downloaded. Claim notes are cached in the current browser tab session. The API's in-memory claims and consent records do not survive restart. Production use requires durable storage, retention controls and a security review.
+
+### Verification
+
+Run `npm run typecheck`, `npm run build`, `npm run lint` and `python -m pytest ml_backend/tests -q`. Real microphone permissions, Supabase email delivery and the hosted API must also be verified in the deployed environment.
+
+
 Real-time insurance claims intelligence for live calls: acoustic and lexical stress scoring, multilingual policy RAG, and human-in-the-loop triage.
 
 ![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white)

@@ -9,7 +9,7 @@ from typing import Any, Dict, List, Optional, Sequence
 from ml_backend.audio.features import AcousticFeatures, extract_acoustic_features, update_speaker_baseline
 from ml_backend.audio.stt import StreamingSTT
 from ml_backend.config import AUDIT_LOG_PATH, AppConfig, POLICIES_DIR, get_config
-from ml_backend.governance.dpdp import AuditLogger, ConsentRegistry, hash_identifier
+from ml_backend.governance.dpdp import AuditLogger, ConsentRegistry, hash_identifier, redact_pii
 from ml_backend.models.fusion import MultimodalStressFusion
 from ml_backend.models.hubert_emotion import HuBERTEmotionService
 from ml_backend.models.roberta_emotion import RoBERTaEmotionService
@@ -112,6 +112,7 @@ class CypherPipeline:
         text: Optional[str] = None,
         waveform: Optional[Sequence[float]] = None,
         sample_rate: int = 16000,
+        language_hint: Optional[str] = None,
         speaker: str = "caller",
         agent_id: str = "agent_default",
         caller_id: str = "anonymous",
@@ -140,14 +141,14 @@ class CypherPipeline:
         stt_meta: Dict[str, Any] = {"backend": "text_provided", "latency_ms": 0.0}
         raw_text = (text or "").strip()
         if waveform is not None and not raw_text:
-            stt_res = self.stt.transcribe(waveform, fallback_text="")
+            stt_res = self.stt.transcribe(waveform, language_hint=language_hint, fallback_text="", sample_rate=sample_rate)
             raw_text = stt_res.text
             stt_meta = {"backend": stt_res.backend, "latency_ms": stt_res.latency_ms, "language": stt_res.language}
 
         # 2. Acoustic DSP (pitch, jitter, shimmer, SNR, ambient noise, tone change).
         acoustic: Optional[AcousticFeatures] = None
         speech_pred = None
-        if waveform is not None and len(waveform) > 0:
+        if speaker == "caller" and waveform is not None and len(waveform) > 0:
             with self._lock:
                 baseline = self._baselines.get(call_id)
             acoustic = extract_acoustic_features(
@@ -170,7 +171,8 @@ class CypherPipeline:
             redact_pii_flag=self.config.governance.redact_pii_before_logging,
         )
         with self._lock:
-            self._call_entities.setdefault(call_id, []).extend(nlp.entities)
+            if speaker == "caller":
+                self._call_entities.setdefault(call_id, []).extend(nlp.entities)
             if nlp.redacted_text:
                 self._call_transcripts.setdefault(call_id, []).append(f"{speaker}: {nlp.redacted_text}")
             prev_stress = self._last_stress.get(call_id)
@@ -187,8 +189,9 @@ class CypherPipeline:
             previous_stress_score=prev_stress,
             urgency_indicators=nlp.urgency_indicators,
         )
-        with self._lock:
-            self._last_stress[call_id] = fused.score
+        if speaker == "caller":
+            with self._lock:
+                self._last_stress[call_id] = fused.score
 
         # 5. Policy RAG & contextual question generation.
         effective_claim_type = claim_type or nlp.claim_type_hint or "auto"
@@ -199,7 +202,7 @@ class CypherPipeline:
             stress_level=fused.level,
             urgency_indicators=nlp.urgency_indicators,
             missing_fields=nlp.missing_fields,
-        )
+        ) if speaker == "caller" else ([], [])
 
         # 6. Weighted human-in-the-loop triage queue & per-agent claims update.
         triage = compute_triage_score(
@@ -224,23 +227,24 @@ class CypherPipeline:
             language=nlp.detected_language,
             summary=summary,
             qa_notes=qa_notes,
-        )
+        ) if speaker == "caller" else None
         latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
         self.triage.record_latency(latency_ms)
-        self.triage.enqueue(
-            triage,
-            event_payload={
-                "call_id": call_id,
-                "agent_id": agent_id,
-                "claim_type": effective_claim_type,
-                "stress_score": fused.score,
-                "priority_score": triage.priority_score,
-                "language": nlp.detected_language,
-                "decision_mode": "human_review_only",
-                "automated_fraud_decision": False,
-                "latency_ms": latency_ms,
-            },
-        )
+        if speaker == "caller":
+            self.triage.enqueue(
+                triage,
+                event_payload={
+                    "call_id": call_id,
+                    "agent_id": agent_id,
+                    "claim_type": effective_claim_type,
+                    "stress_score": fused.score,
+                    "priority_score": triage.priority_score,
+                    "language": nlp.detected_language,
+                    "decision_mode": "human_review_only",
+                    "automated_fraud_decision": False,
+                    "latency_ms": latency_ms,
+                },
+            )
 
         # 7. Tamper-evident DPDP audit entry (redacted text only).
         self.audit.log(
@@ -262,6 +266,7 @@ class CypherPipeline:
 
         return {
             "call_id": call_id,
+            "transcript_text": redact_pii(raw_text)[0] if self.config.governance.redact_pii_before_logging else raw_text,
             "latency_ms": latency_ms,
             "meets_latency_slo": latency_ms <= self.config.streaming.latency_slo_ms,
             "stt": stt_meta,
@@ -285,11 +290,11 @@ class CypherPipeline:
             "scoring": triage.to_dict(),
             "questions": [q.to_dict() for q in questions],
             "policies": [p.to_dict() for p in policies],
-            "claim": claim.to_dict(),
+            "claim": claim.to_dict() if claim else None,
         }
 
-    def record_question_answer(self, call_id: str, question_id: str, answer_note: str, agent_id: str = "agent_default") -> Optional[Dict[str, Any]]:
-        rec = self.questions.record_answer(call_id, question_id, answer_note)
+    def record_question_answer(self, call_id: str, question_id: str, answer_note: str, agent_id: str = "agent_default", agent_response: str = "") -> Optional[Dict[str, Any]]:
+        rec = self.questions.record_answer(call_id, question_id, answer_note, agent_response)
         if rec is None:
             return None
         # Refresh agent's claim record Q&A list

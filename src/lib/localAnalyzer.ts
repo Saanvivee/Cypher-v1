@@ -218,7 +218,8 @@ export function analyzeLocally(params: {
       -1.0 + 2.4 * agitation + 0.5 * Math.min(ac.tone_change_delta, 1.5),
     ]);
     speechStress = spProbs.reduce((acc, p, i) => acc + p * stressWeights[i], 0);
-    wSpeech = raw ? (ac.ambient_noise_level === "high" ? 0.28 : ac.ambient_noise_level === "moderate" ? 0.38 : 0.45) : 0.85;
+    const reliability = ac.ambient_noise_level === "high" ? 0.62 : ac.ambient_noise_level === "moderate" ? 0.84 : 1;
+    wSpeech = (raw ? 0.45 : 0.85) * reliability;
 
     if (ac.shakiness_score >= 50) factors.push(`Elevated voice shakiness (${ac.shakiness_score}, jitter ${ac.jitter_local.toFixed(3)})`);
     if (ac.tone_change_delta >= 0.28) factors.push(`Tone shift vs caller baseline (Δ=${ac.tone_change_delta.toFixed(2)})`);
