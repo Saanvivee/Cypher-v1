@@ -7,7 +7,7 @@ import AppLayout from "../components/layout/AppLayout";
 import QueuePriorityTable from "../components/dashboard/QueuePriorityTable";
 import StressGauge from "../components/dashboard/StressGauge";
 import { MetricCard, MetricGrid } from "../components/dashboard/MetricCards";
-import { CALLER_NAMES, CLAIM_TYPES, STRESS_COLOR_MAP } from "../lib/mockData";
+import { CALLER_NAMES, STRESS_COLOR_MAP } from "../lib/mockData";
 import type { AgentStatus, UrgencyLevel } from "../types";
 
 interface LiveAgent {

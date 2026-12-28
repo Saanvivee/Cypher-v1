@@ -1,39 +1,79 @@
-import { Phone, TrendingUp, CheckCircle, Clock } from "lucide-react";
+import { useState } from "react";
+import { Phone, TrendingUp, CheckCircle, Clock, ClipboardList, Radio } from "lucide-react";
 import { useApp } from "../context/AppContext";
 import { useAuth } from "../context/AuthContext";
+import { isMLBackendConfigured } from "../lib/mlApi";
 import AppLayout from "../components/layout/AppLayout";
 import CallControls from "../components/dashboard/CallControls";
 import StressGauge from "../components/dashboard/StressGauge";
 import LiveTranscript from "../components/dashboard/LiveTranscript";
 import SuggestedQuestions from "../components/dashboard/SuggestedQuestions";
 import AgentGuidance from "../components/dashboard/AgentGuidance";
+import AudioUploadPanel from "../components/dashboard/AudioUploadPanel";
+import AgentClaimsTab from "../components/dashboard/AgentClaimsTab";
 import { MetricCard, MetricGrid } from "../components/dashboard/MetricCards";
 import { formatDuration } from "../lib/mockData";
 
 export default function AgentDashboard() {
   const { state } = useApp();
   const { agent } = useAuth();
-  const { activeCall } = state;
+  const { activeCall, agentClaims } = state;
   const call = activeCall.call;
+  const [activeTab, setActiveTab] = useState<"console" | "claims">("console");
 
-  const stressLevel = activeCall.stressResult?.level ?? "low";
+  const mlConfigured = isMLBackendConfigured();
 
   return (
     <AppLayout>
       <div className="flex flex-col h-full">
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-700/50 shrink-0">
-          <div>
-            <h1 className="text-white font-bold text-lg">Agent Console</h1>
-            <p className="text-slate-500 text-sm">
-              {agent?.name} · {agent?.department}
-            </p>
+        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-700/50 shrink-0 gap-4 flex-wrap">
+          <div className="flex items-center gap-5 flex-wrap">
+            <div>
+              <h1 className="text-white font-bold text-lg">Agent Console</h1>
+              <p className="text-slate-500 text-sm">
+                {agent?.name} · {agent?.department}
+              </p>
+            </div>
+
+            <div className="inline-flex rounded-xl bg-slate-800/80 border border-slate-700/50 p-1">
+              <button
+                onClick={() => setActiveTab("console")}
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
+                  activeTab === "console"
+                    ? "bg-blue-600 text-white"
+                    : "text-slate-400 hover:text-white"
+                }`}
+              >
+                <Radio className="w-3.5 h-3.5" />
+                Live Console
+              </button>
+              <button
+                onClick={() => setActiveTab("claims")}
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
+                  activeTab === "claims"
+                    ? "bg-blue-600 text-white"
+                    : "text-slate-400 hover:text-white"
+                }`}
+              >
+                <ClipboardList className="w-3.5 h-3.5" />
+                Agent Claims
+                {agentClaims.length > 0 && (
+                  <span className="ml-0.5 px-1.5 py-0.2 rounded-full bg-slate-900/60 text-[10px]">
+                    {agentClaims.length}
+                  </span>
+                )}
+              </button>
+            </div>
           </div>
+
           <CallControls />
         </div>
 
         <div className="flex-1 overflow-hidden">
-          {!call ? (
-            <div className="flex flex-col h-full">
+          {activeTab === "claims" ? (
+            <AgentClaimsTab />
+          ) : !call ? (
+            <div className="flex flex-col h-full overflow-y-auto">
               <div className="p-6">
                 <MetricGrid cols={4}>
                   <MetricCard
@@ -74,29 +114,29 @@ export default function AgentDashboard() {
                 </MetricGrid>
               </div>
 
-              <div className="flex-1 flex items-center justify-center">
+              <div className="flex-1 flex flex-col items-center justify-center gap-6 px-6 pb-8">
                 <div className="text-center">
-                  <div className="w-20 h-20 rounded-full bg-emerald-500/10 border-2 border-emerald-500/20 flex items-center justify-center mx-auto mb-6 animate-pulse-slow">
+                  <div className="w-20 h-20 rounded-full bg-emerald-500/10 border-2 border-emerald-500/20 flex items-center justify-center mx-auto mb-5 animate-pulse-slow">
                     <Phone className="w-8 h-8 text-emerald-400" />
                   </div>
                   <h2 className="text-white text-xl font-semibold mb-2">Ready for Calls</h2>
-                  <p className="text-slate-400 text-sm max-w-xs mx-auto">
-                    Your status is set to available. Click "Simulate Incoming Call" above to start a live AI-assisted session.
+                  <p className="text-slate-400 text-sm max-w-md mx-auto">
+                    Click &quot;Simulate Incoming Call&quot; above, or record/upload a live WAV audio clip below to run acoustic stress triage and RAG question generation.
                   </p>
-                  <div className="flex items-center justify-center gap-4 mt-6 text-xs text-slate-500">
+                  <div className="flex items-center justify-center gap-4 mt-5 text-xs text-slate-500 flex-wrap">
                     <span className="flex items-center gap-1.5">
-                      <span className="w-2 h-2 rounded-full bg-emerald-500" />
-                      NLP Service Online
+                      <span className={`w-2 h-2 rounded-full ${mlConfigured ? "bg-emerald-500" : "bg-amber-500"}`} />
+                      {mlConfigured ? "Python ML API Configured (/api/v1/analyze-chunk)" : "Supabase Edge Fallback Active"}
                     </span>
                     <span className="flex items-center gap-1.5">
                       <span className="w-2 h-2 rounded-full bg-emerald-500" />
-                      Stress Detection Online
-                    </span>
-                    <span className="flex items-center gap-1.5">
-                      <span className="w-2 h-2 rounded-full bg-emerald-500" />
-                      Scoring Engine Online
+                      DPDP Human-Review-Only Guardrail
                     </span>
                   </div>
+                </div>
+
+                <div className="w-full max-w-md">
+                  <AudioUploadPanel />
                 </div>
               </div>
             </div>
@@ -133,6 +173,8 @@ export default function AgentDashboard() {
                     </div>
                   </div>
                 </div>
+
+                <AudioUploadPanel />
 
                 <div className="flex-1 rounded-xl bg-slate-800/50 border border-slate-700/50 overflow-hidden">
                   <AgentGuidance />

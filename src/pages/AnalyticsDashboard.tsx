@@ -5,7 +5,7 @@ import { MetricCard, MetricGrid } from "../components/dashboard/MetricCards";
 import LineChart from "../components/analytics/LineChart";
 import BarChart from "../components/analytics/BarChart";
 import { useApp } from "../context/AppContext";
-import { generateAnalyticsData, formatDuration, formatCurrency } from "../lib/mockData";
+import { formatDuration, formatCurrency } from "../lib/mockData";
 
 const CLAIM_COLORS = ["#3B82F6", "#10B981", "#F59E0B", "#EF4444", "#8B5CF6", "#EC4899"];
 

@@ -21,3 +21,9 @@ dist-ssr
 *.sln
 *.sw?
 .env
+.venv/
+__pycache__/
+*.pyc
+ml_backend/logs/
+ml_backend/artifacts/
+ml_backend/data/unitlab_synthetic_sample.jsonl

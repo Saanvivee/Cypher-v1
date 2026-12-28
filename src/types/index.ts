@@ -88,6 +88,8 @@ export interface SuggestedQuestion {
   category: QuestionCategory;
   reason: string;
   is_answered: boolean;
+  answer_note?: string;
+  policy_source?: string;
   created_at: string;
 }
 

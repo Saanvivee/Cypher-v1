@@ -1,4 +1,4 @@
-import { Phone, LayoutDashboard, BarChart3, Users, Shield, Activity, LogOut, ChevronLeft, ChevronRight } from "lucide-react";
+import { Phone, BarChart3, Users, Shield, LogOut, ChevronLeft, ChevronRight } from "lucide-react";
 import { useApp } from "../../context/AppContext";
 import { useAuth } from "../../context/AuthContext";
 import type { Page } from "../../types";

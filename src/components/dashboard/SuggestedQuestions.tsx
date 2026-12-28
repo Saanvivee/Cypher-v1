@@ -1,5 +1,8 @@
+import { useState } from "react";
 import { HelpCircle, CheckCircle2, ChevronRight, Tag } from "lucide-react";
 import { useApp } from "../../context/AppContext";
+import { useAuth } from "../../context/AuthContext";
+import { isMLBackendConfigured, saveQuestionAnswer } from "../../lib/mlApi";
 
 const CATEGORY_COLORS: Record<string, string> = {
   verification: "bg-blue-500/20 text-blue-300 border-blue-500/30",
@@ -23,13 +26,28 @@ const PRIORITY_LABELS: Record<number, { label: string; color: string }> = {
 
 export default function SuggestedQuestions() {
   const { state, dispatch } = useApp();
-  const { questions } = state.activeCall;
+  const { agent } = useAuth();
+  const { questions, call } = state.activeCall;
+  const [draftNotes, setDraftNotes] = useState<Record<string, string>>({});
 
   const pending = questions.filter(q => !q.is_answered);
   const answered = questions.filter(q => q.is_answered);
 
-  const markAnswered = (id: string) => {
-    dispatch({ type: "MARK_QUESTION_ANSWERED", payload: id });
+  const markAnswered = async (id: string) => {
+    const note = (draftNotes[id] ?? "").trim();
+    dispatch({ type: "MARK_QUESTION_ANSWERED", payload: { id, answer_note: note } });
+    if (isMLBackendConfigured() && call?.id) {
+      try {
+        await saveQuestionAnswer({
+          call_id: call.id,
+          question_id: id,
+          answer_note: note,
+          agent_id: agent?.id,
+        });
+      } catch {
+        /* non-blocking sync */
+      }
+    }
   };
 
   return (
@@ -72,6 +90,13 @@ export default function SuggestedQuestions() {
                       </span>
                       <p className="text-slate-200 text-sm leading-snug flex-1">{q.question}</p>
                     </div>
+                    <input
+                      type="text"
+                      value={draftNotes[q.id] ?? ""}
+                      onChange={e => setDraftNotes(prev => ({ ...prev, [q.id]: e.target.value }))}
+                      placeholder="Record caller answer note..."
+                      className="w-full mb-2 px-2.5 py-1.5 rounded-lg bg-slate-900/70 border border-slate-700/60 text-xs text-slate-200 placeholder:text-slate-600 focus:outline-none focus:border-amber-500/50"
+                    />
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-1.5">
                         <span className={`inline-flex items-center gap-1 text-xs px-2 py-0.5 rounded-full border ${catColor}`}>
@@ -84,13 +109,18 @@ export default function SuggestedQuestions() {
                         className="flex items-center gap-1 text-xs text-slate-500 hover:text-emerald-400 transition-colors group-hover:text-slate-400"
                       >
                         <CheckCircle2 className="w-3.5 h-3.5" />
-                        <span>Mark asked</span>
+                        <span>Save & mark asked</span>
                       </button>
                     </div>
                     {q.reason && (
                       <p className="text-slate-600 text-xs mt-1.5 flex items-center gap-1">
                         <ChevronRight className="w-3 h-3" />
                         {q.reason}
+                      </p>
+                    )}
+                    {q.policy_source && (
+                      <p className="text-cyan-500/80 text-[11px] mt-1 truncate">
+                        Source: {q.policy_source}
                       </p>
                     )}
                   </div>
@@ -102,9 +132,14 @@ export default function SuggestedQuestions() {
               <div className="pt-2">
                 <p className="text-slate-600 text-xs mb-2 px-1">Answered</p>
                 {answered.map(q => (
-                  <div key={q.id} className="rounded-lg px-3 py-2 opacity-40 flex items-center gap-2">
-                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-                    <p className="text-slate-400 text-sm line-through truncate">{q.question}</p>
+                  <div key={q.id} className="rounded-lg px-3 py-2 opacity-70 flex flex-col gap-0.5">
+                    <div className="flex items-center gap-2">
+                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                      <p className="text-slate-400 text-xs line-through truncate">{q.question}</p>
+                    </div>
+                    {q.answer_note && (
+                      <p className="text-emerald-300/80 text-[11px] pl-5 truncate">Note: {q.answer_note}</p>
+                    )}
                   </div>
                 ))}
               </div>

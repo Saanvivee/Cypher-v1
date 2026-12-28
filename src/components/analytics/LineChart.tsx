@@ -77,7 +77,7 @@ export default function LineChart({
           <circle key={i} cx={p.x} cy={p.y} r={3} fill={color} stroke="#0f172a" strokeWidth={1.5} />
         ))}
 
-        {data.filter((_, i) => i % Math.ceil(data.length / 6) === 0 || i === data.length - 1).map((d, _, arr) => {
+        {data.filter((_, i) => i % Math.ceil(data.length / 6) === 0 || i === data.length - 1).map((d) => {
           const origIdx = data.indexOf(d);
           const x = toX(origIdx);
           return (

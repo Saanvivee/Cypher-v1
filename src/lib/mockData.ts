@@ -15,7 +15,7 @@ export const CALLER_PHONES = [
 
 export const CLAIM_TYPES: ClaimType[] = ["auto", "home", "health", "life", "commercial", "liability"];
 
-export const TRANSCRIPT_SCRIPTS: Record<string, string[][]> = {
+export const TRANSCRIPT_SCRIPTS: Record<string, string[][][]> = {
   auto: [
     [
       ["caller", "Hello, I was just in a car accident and I need to file a claim immediately."],

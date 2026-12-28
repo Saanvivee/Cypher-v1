@@ -5,6 +5,7 @@ import type {
   NLPResult, StressResult, ScoringResult, AnalyticsSnapshot, Page,
 } from "../types";
 import { generateAnalyticsData } from "../lib/mockData";
+import type { AgentClaimRecord } from "../lib/mlApi";
 
 interface ActiveCallState {
   call: Call | null;
@@ -22,6 +23,7 @@ interface AppState {
   page: Page;
   activeCall: ActiveCallState;
   allCalls: Call[];
+  agentClaims: AgentClaimRecord[];
   queueItems: QueueItem[];
   analytics: AnalyticsSnapshot;
   darkMode: boolean;
@@ -35,7 +37,7 @@ type AppAction =
   | { type: "ADD_TRANSCRIPT"; payload: Transcript }
   | { type: "ADD_STRESS_METRIC"; payload: StressMetric }
   | { type: "SET_QUESTIONS"; payload: SuggestedQuestion[] }
-  | { type: "MARK_QUESTION_ANSWERED"; payload: string }
+  | { type: "MARK_QUESTION_ANSWERED"; payload: string | { id: string; answer_note?: string } }
   | { type: "SET_NLP_RESULT"; payload: NLPResult }
   | { type: "SET_STRESS_RESULT"; payload: StressResult }
   | { type: "SET_SCORING_RESULT"; payload: ScoringResult }
@@ -43,6 +45,7 @@ type AppAction =
   | { type: "SET_PROCESSING"; payload: boolean }
   | { type: "UPDATE_CALL_METRICS"; payload: Partial<Call> }
   | { type: "SET_ALL_CALLS"; payload: Call[] }
+  | { type: "UPSERT_AGENT_CLAIM"; payload: AgentClaimRecord }
   | { type: "SET_QUEUE"; payload: QueueItem[] }
   | { type: "TOGGLE_DARK_MODE" }
   | { type: "TOGGLE_SIDEBAR" }
@@ -65,6 +68,7 @@ const initialState: AppState = {
   page: "login",
   activeCall: initialActiveCall,
   allCalls: [],
+  agentClaims: [],
   queueItems: [],
   analytics: generateAnalyticsData() as AnalyticsSnapshot,
   darkMode: true,
@@ -110,16 +114,41 @@ function appReducer(state: AppState, action: AppAction): AppState {
         activeCall: { ...state.activeCall, questions: action.payload },
       };
 
-    case "MARK_QUESTION_ANSWERED":
+    case "MARK_QUESTION_ANSWERED": {
+      const targetId = typeof action.payload === "string" ? action.payload : action.payload.id;
+      const note = typeof action.payload === "string" ? undefined : action.payload.answer_note;
+      const activeCallId = state.activeCall.call?.id;
+      const updatedQuestions = state.activeCall.questions.map(q =>
+        q.id === targetId
+          ? { ...q, is_answered: true, ...(note !== undefined ? { answer_note: note } : {}) }
+          : q
+      );
+      const updatedClaims = activeCallId
+        ? state.agentClaims.map(c =>
+            c.call_id === activeCallId
+              ? {
+                  ...c,
+                  qa_notes: updatedQuestions.map(q => ({
+                    id: q.id,
+                    question: q.question,
+                    category: q.category,
+                    is_answered: q.is_answered,
+                    answer_note: q.answer_note ?? "",
+                    policy_source: q.policy_source ?? null,
+                  })),
+                }
+              : c
+          )
+        : state.agentClaims;
       return {
         ...state,
+        agentClaims: updatedClaims,
         activeCall: {
           ...state.activeCall,
-          questions: state.activeCall.questions.map(q =>
-            q.id === action.payload ? { ...q, is_answered: true } : q
-          ),
+          questions: updatedQuestions,
         },
       };
+    }
 
     case "SET_NLP_RESULT":
       return {
@@ -163,6 +192,16 @@ function appReducer(state: AppState, action: AppAction): AppState {
 
     case "SET_ALL_CALLS":
       return { ...state, allCalls: action.payload };
+
+    case "UPSERT_AGENT_CLAIM": {
+      const exists = state.agentClaims.some(c => c.call_id === action.payload.call_id);
+      return {
+        ...state,
+        agentClaims: exists
+          ? state.agentClaims.map(c => (c.call_id === action.payload.call_id ? action.payload : c))
+          : [action.payload, ...state.agentClaims],
+      };
+    }
 
     case "SET_QUEUE":
       return { ...state, queueItems: action.payload };

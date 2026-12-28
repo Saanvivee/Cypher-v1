@@ -1,0 +1,14 @@
+# Full ML, STT, RAG, Kafka & Redis stack (recommended Python 3.11/3.12 with GPU for training)
+-r requirements.txt
+torch>=2.2.0
+torchaudio>=2.2.0
+transformers>=4.42.0
+accelerate>=0.30.0
+faster-whisper>=1.0.3
+sentence-transformers>=3.0.0
+faiss-cpu>=1.8.0
+sentencepiece>=0.2.0
+librosa>=0.10.2
+jiwer>=3.0.4
+kafka-python-ng>=2.2.2
+redis>=5.0.4
